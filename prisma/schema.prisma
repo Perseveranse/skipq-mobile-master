@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  passenger
+  agent
+  super_admin
+  driver
+}
+
+model User {
+  id        String   @id @default(cuid())
+  phone     String   @unique
+  name      String?
+  role      UserRole @default(passenger)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model OtpCode {
+  id        String   @id @default(cuid())
+  phone     String   @unique
+  code      String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Bus {
+  id         Int      @id @default(autoincrement())
+  name       String
+  driver     String?
+  journeyId  String?
+  carNumber  String?
+  carType    String?
+  seatsLeft  Int      @default(18)
+  totalSeats Int      @default(18)
+  status     String
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Journey {
+  id               String    @id @default(cuid())
+  origin           String
+  destination      String
+  departureTime    DateTime
+  estimatedArrival DateTime?
+  fare             Float?
+  status           String    @default("scheduled")
+  notes            String?
+  agentPhone       String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model Registration {
+  id        String   @id @default(cuid())
+  type      String
+  title     String
+  subtitle  String
+  approved  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Booking {
+  id            String   @id @default(cuid())
+  phone         String
+  busId         Int
+  journeyId     String?
+  status        String   @default("confirmed")
+  paymentStatus String   @default("paid")
+  seatNumber    Int?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model SystemState {
+  id           Int      @id @default(1)
+  agentMessage String
+  agentNote    String
+  fare         Float    @default(70)
+  updatedAt    DateTime @updatedAt
+}
+
+model SupportTicket {
+  id        String   @id @default(cuid())
+  phone     String
+  role      String
+  subject   String
+  message   String
+  status    String   @default("open")
+  adminNote String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

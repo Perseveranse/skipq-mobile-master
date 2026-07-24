@@ -1,0 +1,613 @@
+import { useEffect, useState } from 'react';
+import { requestJson } from '../lib/api';
+import type { AuthSession } from '../lib/auth';
+import { StatCard } from '../components/StatCard';
+import { DataTable } from '../components/DataTable';
+
+export function AdminPanel({ session, initialTab = 'overview' }: { session: AuthSession; initialTab?: string }) {
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [stats, setStats] = useState<any>(null);
+  const [bookings, setBookings] = useState<any[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
+  const [buses, setBuses] = useState<any[]>([]);
+  const [journeys, setJourneys] = useState<any[]>([]);
+  const [tickets, setTickets] = useState<any[]>([]);
+  const [chartData, setChartData] = useState<any[]>([]);
+  const [systemState, setSystemState] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  // Global fare
+  const [globalFareInput, setGlobalFareInput] = useState<string>('70');
+
+  // Staff provisioning
+  const [staffFormOpen, setStaffFormOpen] = useState(false);
+  const [staffPhone, setStaffPhone] = useState('');
+  const [staffRole, setStaffRole] = useState<'agent' | 'super_admin' | 'passenger'>('agent');
+
+  // Announcement
+  const [announcementMessage, setAnnouncementMessage] = useState('');
+  const [announcementNote, setAnnouncementNote] = useState('');
+
+  const tabs = [
+    { id: 'overview',       label: '📊',  fullLabel: 'Overview' },
+    { id: 'routes',         label: '📍',  fullLabel: 'Master Routes' },
+    { id: 'fleet',          label: '🚌',  fullLabel: 'Fleet & Queues' },
+    { id: 'bookings',       label: '🎫',  fullLabel: 'Bookings Ledger' },
+    { id: 'users',          label: '👑',  fullLabel: 'Staff & Roles' },
+    { id: 'announcements',  label: '📢',  fullLabel: 'System Alerts' },
+    { id: 'tickets',        label: '🎧',  fullLabel: 'Support Desk' },
+  ];
+
+  useEffect(() => { fetchData(); }, [activeTab]);
+
+  const flashSuccess = (msg: string) => {
+    setSuccess(msg);
+    setTimeout(() => setSuccess(''), 4000);
+  };
+
+  const fetchData = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      if (activeTab === 'overview') {
+        const [sRes, bRes, cRes, syRes] = await Promise.all([
+          requestJson<any>('/admin/stats'),
+          requestJson<any>('/admin/bookings'),
+          requestJson<any>('/admin/bookings-chart').catch(() => ({ chart: [] })),
+          requestJson<any>('/admin/system-state').catch(() => ({ state: null })),
+        ]);
+        setStats(sRes);
+        if (sRes?.globalFare) setGlobalFareInput(String(sRes.globalFare));
+        setBookings(bRes.bookings || []);
+        setChartData((cRes as any).chart || []);
+        setSystemState(syRes.state);
+        setAnnouncementMessage(syRes.state?.agentMessage || '');
+        setAnnouncementNote(syRes.state?.agentNote || '');
+      } else if (activeTab === 'routes') {
+        const res = await requestJson<any>('/admin/journeys');
+        setJourneys(res.journeys || []);
+      } else if (activeTab === 'bookings') {
+        const res = await requestJson<any>('/admin/bookings');
+        setBookings(res.bookings || []);
+      } else if (activeTab === 'users') {
+        const res = await requestJson<any>('/admin/users');
+        setUsers(res.users || []);
+      } else if (activeTab === 'fleet') {
+        const res = await requestJson<any>('/admin/buses');
+        setBuses(res.buses || []);
+      } else if (activeTab === 'tickets') {
+        const res = await requestJson<any>('/admin/tickets');
+        setTickets(res.tickets || []);
+      } else if (activeTab === 'announcements') {
+        const res = await requestJson<any>('/admin/system-state');
+        setSystemState(res.state);
+        setAnnouncementMessage(res.state?.agentMessage || '');
+        setAnnouncementNote(res.state?.agentNote || '');
+      }
+    } catch (err: any) {
+      setError('Failed to load: ' + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /* ── Handlers ── */
+  const handleSaveFare = async () => {
+    const val = Number(globalFareInput);
+    if (!val || val <= 0) { setError('Enter a valid fare amount.'); return; }
+    setError('');
+    try {
+      await requestJson('/admin/system-state', { method: 'PATCH', body: JSON.stringify({ fare: val }) });
+      flashSuccess(`✓ Global default fare updated to GHS ${val}.`);
+      fetchData();
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const handleCreateStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!staffPhone.trim()) { setError('Phone number is required.'); return; }
+    setError('');
+    try {
+      const res = await requestJson<any>('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({ phone: staffPhone.trim(), role: staffRole }),
+      });
+      flashSuccess(res.message || 'Staff account provisioned!');
+      setStaffPhone('');
+      setStaffFormOpen(false);
+      fetchData();
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const handleDeleteUser = async (row: any) => {
+    if (!window.confirm(`Delete user ${row.phone}?`)) return;
+    try {
+      await requestJson(`/admin/users/${row.id}`, { method: 'DELETE' });
+      flashSuccess('User deleted.');
+      fetchData();
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const handleDeleteBus = async (row: any) => {
+    if (!window.confirm(`Delete bus "${row.name}"?`)) return;
+    try {
+      await requestJson(`/agent/buses/${row.id}`, { method: 'DELETE' });
+      flashSuccess('Bus deleted.');
+      fetchData();
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const handleDeleteJourney = async (jId: string) => {
+    if (!window.confirm('Delete this route?')) return;
+    try {
+      await requestJson(`/agent/journeys/${jId}`, { method: 'DELETE' });
+      flashSuccess('Route deleted.');
+      fetchData();
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const handleActivateNext = async () => {
+    try {
+      await requestJson('/bus-state/activate-next', { method: 'POST' });
+      flashSuccess('Next bus activated!');
+      fetchData();
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const handleSaveAnnouncement = async () => {
+    try {
+      await requestJson('/admin/system-state', {
+        method: 'PATCH',
+        body: JSON.stringify({ agentMessage: announcementMessage, agentNote: announcementNote }),
+      });
+      flashSuccess('Announcement broadcast sent.');
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const handleUpdateTicket = async (id: string, status: string, adminNote: string) => {
+    try {
+      await requestJson(`/admin/tickets/${id}`, { method: 'PATCH', body: JSON.stringify({ status, adminNote }) });
+      flashSuccess('Ticket updated.');
+      fetchData();
+    } catch (err: any) { setError(err.message); }
+  };
+
+  /* ── Column Definitions ── */
+  const bookingCols = [
+    { key: 'phone', label: 'Passenger' },
+    { key: 'seatNumber', label: 'Seat', render: (v: number) => v ? <strong style={{ color: 'var(--accent)' }}>#{v}</strong> : <span style={{ color: 'var(--text-muted)' }}>—</span> },
+    { key: 'status', label: 'Status', render: (v: string) => <span className={`badge ${v === 'confirmed' ? 'badge-success' : v === 'boarded' ? 'badge-info' : v === 'missed_bus' ? 'badge-danger' : 'badge-neutral'}`}>{v}</span> },
+    { key: 'paymentStatus', label: 'Payment', render: (v: string) => <span className={`badge ${v === 'paid' ? 'badge-success' : v === 'rebooked_free' ? 'badge-info' : 'badge-warning'}`}>{v}</span> },
+    { key: 'createdAt', label: 'Date', render: (v: string) => new Date(v).toLocaleDateString('en-GH', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) },
+  ];
+
+  const userCols = [
+    { key: 'phone', label: 'Phone' },
+    { key: 'name', label: 'Name', render: (v: string) => v || <span style={{ color: 'var(--text-muted)' }}>—</span> },
+    {
+      key: 'role', label: 'Role',
+      render: (v: string) => (
+        <span className={`badge ${v === 'super_admin' ? 'badge-warning' : v === 'agent' ? 'badge-info' : 'badge-neutral'}`}>
+          {v === 'super_admin' ? '👑 SUPER ADMIN' : v === 'agent' ? '👮 FIELD AGENT' : '👤 PASSENGER'}
+        </span>
+      )
+    },
+    { key: 'createdAt', label: 'Joined', render: (v: string) => new Date(v).toLocaleDateString('en-GH') },
+  ];
+
+  const routeCols = [
+    { key: 'origin', label: 'From' },
+    { key: 'destination', label: 'To' },
+    { key: 'departureTime', label: 'Departs', render: (v: string) => new Date(v).toLocaleTimeString('en-GH', { hour: '2-digit', minute: '2-digit' }) },
+    { key: 'fare', label: 'Fare', render: (v: number) => `GHS ${v || stats?.globalFare || 70}` },
+    { key: 'bookedCount', label: '🧑 Booked', render: (v: number) => v || 0 },
+    { key: 'busCount', label: '🚌 Buses', render: (v: number) => v || 0 },
+    { key: 'status', label: 'Status', render: (v: string) => <span className={`badge ${v === 'active' ? 'badge-success' : 'badge-neutral'}`}>{v}</span> },
+  ];
+
+  const fleetCols = [
+    { key: 'name', label: 'Bus / Plate', render: (v: string, r: any) => <strong>{v || `${r.carType ?? 'Bus'}`}</strong> },
+    { key: 'driver', label: 'Driver', render: (v: string) => v || <span className="text-muted">Unassigned</span> },
+    { key: 'seatsLeft', label: 'Seats', render: (v: number, r: any) => `${v ?? '—'} / ${r.totalSeats ?? '—'}` },
+    { key: 'status', label: 'Status', render: (v: string) => <span className={`badge ${v === 'ACTIVE' ? 'badge-success' : 'badge-warning'}`}>{v}</span> },
+    { key: 'sortOrder', label: 'Queue', render: (v: number) => <span style={{ color: 'var(--accent)', fontWeight: 800 }}>#{v}</span> },
+  ];
+
+  const maxCount = Math.max(...chartData.map((d: any) => Number(d.count)), 1);
+
+  const downloadCsv = (data: any[], filename: string) => {
+    if (!data.length) return;
+    const headers = Object.keys(data[0]);
+    const rows = data.map(row => headers.map(h => {
+      const val = row[h] === null || row[h] === undefined ? '' : String(row[h]);
+      return val.includes(',') || val.includes('"') ? `"${val.replace(/"/g, '""')}"` : val;
+    }).join(','));
+    const csv = [headers.join(','), ...rows].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    Object.assign(document.createElement('a'), { href: url, download: filename }).click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="fade-in">
+
+      {/* ── Header Banner ── */}
+      <div className="admin-header-banner">
+        <div className="page-eyebrow">Enterprise Administration</div>
+        <h1>⚡ Super Admin Command Center</h1>
+        <p style={{ color: 'var(--text-secondary)', marginTop: 6, fontSize: 14 }}>
+          Logged in as <strong style={{ color: 'var(--accent)' }}>{session?.name || session?.phone}</strong>
+          &nbsp;·&nbsp; Full system access granted
+        </p>
+      </div>
+
+      {/* ── Tab Navigation ── */}
+      <div className="tab-bar mb-24">
+        {tabs.map(t => (
+          <button key={t.id} className={`tab ${activeTab === t.id ? 'active' : ''}`} onClick={() => setActiveTab(t.id)}>
+            <span>{t.label}</span>
+            <span>{t.fullLabel}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* ── Alerts ── */}
+      {error   && <div className="alert alert-danger mb-16">⚠️ {error}</div>}
+      {success && <div className="alert alert-success mb-16">{success}</div>}
+
+      {loading ? (
+        <div style={{ padding: '80px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: 40, marginBottom: 12, animation: 'ambientPulse 1.5s ease-in-out infinite alternate' }}>⚡</div>
+          <div style={{ fontWeight: 700 }}>Loading module data…</div>
+        </div>
+      ) : (
+        <>
+          {/* ================================================= */}
+          {/* 1. EXECUTIVE OVERVIEW                             */}
+          {/* ================================================= */}
+          {activeTab === 'overview' && (
+            <div>
+              {/* KPI Grid */}
+              <div className="stat-grid mb-24">
+                <StatCard icon="💰" label="Total Revenue"     value={`GHS ${(stats?.totalRevenue ?? 0).toLocaleString()}`} color="green" />
+                <StatCard icon="🎫" label="Total Bookings"    value={stats?.totalBookings ?? 0}     color="amber" />
+                <StatCard icon="📍" label="Active Routes"     value={stats?.totalJourneys ?? 0}     color="blue" />
+                <StatCard icon="🚌" label="Active Buses"      value={stats?.activeBuses ?? 0}       color="purple" />
+                <StatCard icon="👥" label="Registered Users"  value={stats?.totalUsers ?? 0}        color="blue" />
+                <StatCard icon="🎧" label="Open Support Tickets" value={stats?.openTickets ?? 0}    color="red" />
+              </div>
+
+              {/* Quick Control Row */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 24 }}>
+
+                {/* Global Fare Card */}
+                <div className="glass-card" style={{ border: '1px solid rgba(245,158,11,0.3)' }}>
+                  <div style={{ marginBottom: 16 }}>
+                    <div className="page-eyebrow" style={{ marginBottom: 4 }}>System-Wide Setting</div>
+                    <h3 style={{ fontSize: 18 }}>💳 Default Ticket Fare</h3>
+                    <p className="text-sm text-muted" style={{ marginTop: 4 }}>
+                      Sets the baseline fare for all routes in Ghana. Field agents can override per-route.
+                    </p>
+                  </div>
+                  <div className="fare-input-group" style={{ marginBottom: 16 }}>
+                    <span className="currency-tag">GHS</span>
+                    <input
+                      type="number"
+                      value={globalFareInput}
+                      onChange={e => setGlobalFareInput(e.target.value)}
+                      placeholder="70"
+                    />
+                  </div>
+                  <button className="btn btn-primary w-full" onClick={handleSaveFare}>
+                    ✓ Save Default Fare
+                  </button>
+                </div>
+
+                {/* Broadcast Card */}
+                <div className="glass-card">
+                  <div style={{ marginBottom: 16 }}>
+                    <div className="page-eyebrow" style={{ marginBottom: 4 }}>Live Broadcast</div>
+                    <h3 style={{ fontSize: 18 }}>📢 Station Announcement</h3>
+                    <p className="text-sm text-muted" style={{ marginTop: 4 }}>
+                      Message pushed to all Field Agent dashboards instantly.
+                    </p>
+                  </div>
+                  <div className="form-group">
+                    <textarea
+                      className="form-textarea"
+                      style={{ minHeight: 72 }}
+                      value={announcementMessage}
+                      onChange={e => setAnnouncementMessage(e.target.value)}
+                      placeholder="e.g. Rain delay on Accra–Kumasi corridor. Proceed with caution."
+                    />
+                  </div>
+                  <button className="btn btn-secondary w-full" onClick={handleSaveAnnouncement}>
+                    📢 Broadcast Now
+                  </button>
+                </div>
+              </div>
+
+              {/* Bar Chart */}
+              {chartData.length > 0 && (
+                <div className="glass-card mb-24">
+                  <div className="glass-card-header">
+                    <div>
+                      <h3 style={{ marginBottom: 2 }}>Booking Activity</h3>
+                      <p className="text-sm text-muted">Last 7 days · bookings per day</p>
+                    </div>
+                    <span className="badge badge-success">Live Data</span>
+                  </div>
+                  <div className="chart-bars">
+                    {chartData.map((d: any) => {
+                      const pct = Math.max((Number(d.count) / maxCount) * 100, 3);
+                      const label = new Date(d.day).toLocaleDateString('en-GH', { weekday: 'short' });
+                      return (
+                        <div key={d.day} className="chart-bar-wrap">
+                          <div className="chart-bar-value">{d.count}</div>
+                          <div className="chart-bar" style={{ height: `${pct}%` }} />
+                          <div className="chart-bar-label">{label}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Recent Bookings */}
+              <div className="glass-card">
+                <div className="glass-card-header mb-16">
+                  <h3>Recent Bookings</h3>
+                  <button className="btn btn-ghost btn-sm" onClick={() => setActiveTab('bookings')}>View All →</button>
+                </div>
+                <DataTable columns={bookingCols} data={bookings.slice(0, 6)} />
+              </div>
+            </div>
+          )}
+
+          {/* ================================================= */}
+          {/* 2. MASTER ROUTES                                  */}
+          {/* ================================================= */}
+          {activeTab === 'routes' && (
+            <div className="glass-card">
+              <div className="glass-card-header mb-20">
+                <div>
+                  <h2 style={{ marginBottom: 4 }}>Nationwide Routes & Journeys</h2>
+                  <p className="text-sm text-muted">All trips scheduled by Field Agents across Ghana — read, inspect, and remove invalid routes.</p>
+                </div>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={journeys.length === 0}
+                  onClick={() => downloadCsv(
+                    journeys.map(j => ({ id: j.id, origin: j.origin, destination: j.destination, departureTime: j.departureTime, fare: j.fare, status: j.status, booked: j.bookedCount, buses: j.busCount })),
+                    `skipq-routes-${new Date().toISOString().slice(0, 10)}.csv`
+                  )}
+                >
+                  ⬇️ Export CSV
+                </button>
+              </div>
+              <DataTable
+                columns={routeCols}
+                data={journeys}
+                searchKeys={['origin', 'destination', 'status']}
+                onRowAction={(row) => handleDeleteJourney(row.id)}
+                actionLabel="🗑 Delete"
+                actionVariant="btn-danger btn-sm"
+              />
+            </div>
+          )}
+
+          {/* ================================================= */}
+          {/* 3. FLEET & QUEUES                                 */}
+          {/* ================================================= */}
+          {activeTab === 'fleet' && (
+            <div>
+              <div className="glass-card mb-20" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '20px 24px', flexWrap: 'wrap' }}>
+                <div>
+                  <h2 style={{ marginBottom: 4 }}>Fleet & Vehicle Queue Master Ledger</h2>
+                  <p className="text-sm text-muted">Inspect all buses across all routes — status, capacity, driver, and queue position.</p>
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={handleActivateNext}>⚡ Activate Next Bus</button>
+              </div>
+              <div className="glass-card">
+                <DataTable
+                  columns={fleetCols}
+                  data={buses}
+                  searchKeys={['name', 'driver', 'status']}
+                  onRowAction={handleDeleteBus}
+                  actionLabel="🗑 Remove"
+                  actionVariant="btn-danger btn-sm"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ================================================= */}
+          {/* 4. BOOKINGS LEDGER                               */}
+          {/* ================================================= */}
+          {activeTab === 'bookings' && (
+            <div className="glass-card">
+              <div className="glass-card-header mb-20">
+                <div>
+                  <h2 style={{ marginBottom: 4 }}>Financial & Bookings Ledger</h2>
+                  <p className="text-sm text-muted">Full audit of all passenger tickets, seat assignments, and payment states.</p>
+                </div>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={bookings.length === 0}
+                  onClick={() => downloadCsv(
+                    bookings.map(b => ({ id: b.id, phone: b.phone, bus: b.busId, seat: b.seatNumber || '', status: b.status, payment: b.paymentStatus, date: new Date(b.createdAt).toLocaleDateString('en-GH') })),
+                    `skipq-bookings-${new Date().toISOString().slice(0, 10)}.csv`
+                  )}
+                >
+                  ⬇️ Export CSV
+                </button>
+              </div>
+              <DataTable columns={bookingCols} data={bookings} searchKeys={['phone', 'status', 'paymentStatus']} />
+            </div>
+          )}
+
+          {/* ================================================= */}
+          {/* 5. STAFF & ACCESS ROLES                          */}
+          {/* ================================================= */}
+          {activeTab === 'users' && (
+            <div>
+              {/* Provision Form */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
+                <div>
+                  <h2 style={{ marginBottom: 4 }}>Staff Provisioning & Role Security</h2>
+                  <p className="text-sm text-muted">Grant system access to Field Agents and Super Admins by phone number.</p>
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={() => setStaffFormOpen(!staffFormOpen)}>
+                  {staffFormOpen ? '✕ Cancel' : '＋ Provision Staff Account'}
+                </button>
+              </div>
+
+              {staffFormOpen && (
+                <div className="provision-card">
+                  <h3 style={{ marginBottom: 4, fontSize: 16 }}>👑 Provision New Staff Account</h3>
+                  <p className="text-sm text-muted" style={{ marginBottom: 20 }}>
+                    If the phone number exists, the role will be updated. If new, the account is created.
+                  </p>
+                  <form onSubmit={handleCreateStaff}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Phone Number *</label>
+                        <input
+                          className="form-input"
+                          placeholder="e.g. 0545776873"
+                          value={staffPhone}
+                          onChange={e => setStaffPhone(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Assign Role *</label>
+                        <select className="form-select" value={staffRole} onChange={e => setStaffRole(e.target.value as any)}>
+                          <option value="agent">👮 Field Agent — station operations</option>
+                          <option value="super_admin">👑 Super Admin — full system access</option>
+                          <option value="passenger">👤 Passenger — standard user account</option>
+                        </select>
+                      </div>
+                    </div>
+                    <button type="submit" className="btn btn-primary">✓ Grant Access & Provision</button>
+                  </form>
+                </div>
+              )}
+
+              <div className="glass-card">
+                <DataTable
+                  columns={userCols}
+                  data={users}
+                  searchKeys={['phone', 'name', 'role']}
+                  onRowAction={handleDeleteUser}
+                  actionLabel="🗑 Revoke"
+                  actionVariant="btn-danger btn-sm"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ================================================= */}
+          {/* 6. SYSTEM ALERTS                                  */}
+          {/* ================================================= */}
+          {activeTab === 'announcements' && (
+            <div style={{ maxWidth: 640, margin: '0 auto' }}>
+              <div className="glass-card">
+                <div style={{ marginBottom: 24 }}>
+                  <div className="page-eyebrow">Live Communication</div>
+                  <h2 style={{ marginBottom: 6 }}>📢 Broadcast System Announcements</h2>
+                  <p className="text-sm text-muted">Announcements are pushed to all logged-in Field Agents and visible on passenger dashboards.</p>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Agent Dashboard Alert Message</label>
+                  <textarea
+                    className="form-textarea"
+                    value={announcementMessage}
+                    onChange={e => setAnnouncementMessage(e.target.value)}
+                    placeholder="e.g. Station alert: Heavy rain on Koforidua–Accra route. All buses proceeding safely."
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Passenger Banner Note (short)</label>
+                  <input
+                    className="form-input"
+                    value={announcementNote}
+                    onChange={e => setAnnouncementNote(e.target.value)}
+                    placeholder="e.g. All buses are departing on schedule."
+                  />
+                </div>
+
+                {systemState?.agentMessage && (
+                  <div className="alert alert-warning" style={{ marginBottom: 16 }}>
+                    <span>📢</span>
+                    <div>
+                      <div style={{ fontWeight: 700, marginBottom: 2 }}>Current Live Message:</div>
+                      <div>{systemState.agentMessage}</div>
+                    </div>
+                  </div>
+                )}
+
+                <button className="btn btn-primary w-full" onClick={handleSaveAnnouncement}>
+                  📢 Broadcast to All Portals
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ================================================= */}
+          {/* 7. SUPPORT DESK                                   */}
+          {/* ================================================= */}
+          {activeTab === 'tickets' && (
+            <div>
+              <div style={{ marginBottom: 20 }}>
+                <h2 style={{ marginBottom: 4 }}>🎧 Customer Support Operations Desk</h2>
+                <p className="text-sm text-muted">Incoming support requests from passengers and field agents. Resolve or escalate as needed.</p>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {tickets.length === 0 ? (
+                  <div className="glass-card" style={{ textAlign: 'center', padding: '48px 24px', color: 'var(--text-muted)' }}>
+                    <div style={{ fontSize: 40, marginBottom: 12 }}>✅</div>
+                    <div style={{ fontWeight: 700 }}>No open support tickets</div>
+                    <div className="text-sm" style={{ marginTop: 4 }}>All clear — great job keeping up!</div>
+                  </div>
+                ) : (
+                  tickets.map((t) => (
+                    <div key={t.id} className="passenger-row">
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                            <span style={{ fontWeight: 800, fontSize: 15 }}>{t.subject || 'Support Request'}</span>
+                            <span className={`badge ${t.status === 'open' ? 'badge-warning' : t.status === 'in_progress' ? 'badge-info' : 'badge-success'}`}>
+                              {t.status}
+                            </span>
+                          </div>
+                          <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 6 }}>{t.message}</p>
+                          <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            From: <strong>{t.phone}</strong> · {new Date(t.createdAt).toLocaleDateString('en-GH', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          </p>
+                        </div>
+                        {t.status !== 'resolved' && (
+                          <button
+                            className="btn btn-primary btn-sm"
+                            style={{ flexShrink: 0 }}
+                            onClick={() => handleUpdateTicket(t.id, 'resolved', 'Resolved by Super Admin')}
+                          >
+                            ✓ Resolve
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

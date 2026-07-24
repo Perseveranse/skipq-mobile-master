@@ -1,0 +1,16 @@
+node_modules
+dist
+*.log
+prisma/*.db
+prisma/*.db-journal
+*.db
+*.db-journal
+.env
+.env.*
+.expo/
+.gemini/
+.vscode/
+
+/src/generated/prisma
+
+expo-env.d.ts

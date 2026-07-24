@@ -1,0 +1,1724 @@
+import { PrismaClient } from "@prisma/client";
+import cors from "cors";
+import dotenv from "dotenv";
+import express, { NextFunction, Request, Response } from "express";
+import jwt from "jsonwebtoken";
+
+dotenv.config();
+
+const app = express();
+const prisma = new PrismaClient();
+const port = Number(process.env.PORT ?? 5000);
+const jwtSecret = process.env.JWT_SECRET ?? "skipq-dev-secret";
+
+type UserRole = "passenger" | "agent" | "super_admin";
+
+type AuthUser = {
+  phone: string;
+  role: UserRole;
+};
+
+type AuthenticatedRequest = Request & {
+  user?: AuthUser;
+};
+
+type BusState = {
+  activeBus: {
+    id: number;
+    name: string;
+    driver: string;
+    carNumber: string | null;
+    carType: string | null;
+    seatsLeft: number;
+    totalSeats: number;
+  };
+  queuedBuses: Array<{
+    id: number;
+    name: string;
+    driver: string | null;
+    carNumber: string | null;
+    carType: string | null;
+    seatsLeft: number;
+    totalSeats: number;
+  }>;
+  agentMessage: string;
+  agentNote: string;
+  fare: number;
+  pendingRegistrations: Array<{
+    id: string;
+    type: "vehicle" | "driver";
+    title: string;
+    subtitle: string;
+  }>;
+};
+
+app.use(cors());
+app.use(express.json());
+app.use((req: Request, _res: Response, next: NextFunction) => {
+  if (req.url.startsWith('/api/')) {
+    req.url = req.url.slice(4);
+  }
+  next();
+});
+
+function normalizePhone(phone: unknown): string {
+  return String(phone ?? "").replace(/[^\d+]/g, "").trim();
+}
+
+function normalizeRole(role: unknown): UserRole {
+  if (role === "agent" || role === "super_admin") {
+    return role;
+  }
+  // Backward compatibility: old "driver" tokens map to "agent"
+  if (role === "driver") {
+    return "agent";
+  }
+  return "passenger";
+}
+
+function createOtp(): string {
+  if (process.env.NODE_ENV !== "production") {
+    return process.env.DEV_OTP ?? "1234";
+  }
+
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+function sendError(res: Response, status: number, message: string) {
+  return res.status(status).json({ message });
+}
+
+function authenticateRequest(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const header = req.headers.authorization;
+  const token = typeof header === "string" && header.startsWith("Bearer ")
+    ? header.slice(7)
+    : null;
+
+  if (!token) {
+    return sendError(res, 401, "Authentication required.");
+  }
+
+  try {
+    const decoded = jwt.verify(token, jwtSecret) as { phone?: string; role?: string };
+
+    if (!decoded.phone) {
+      return sendError(res, 401, "Invalid authentication token.");
+    }
+
+    req.user = {
+      phone: String(decoded.phone),
+      role: normalizeRole(decoded.role),
+    };
+
+    return next();
+  } catch {
+    return sendError(res, 401, "Invalid or expired token.");
+  }
+}
+
+function authorizeRoles(allowedRoles: UserRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!req.user || !allowedRoles.includes(req.user.role)) {
+      return sendError(res, 403, "Forbidden.");
+    }
+
+    return next();
+  };
+}
+
+async function ensureColumn(table: string, columnName: string, definition: string) {
+  const columns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("${table}")`);
+
+  if (columns.some((column) => column.name === columnName)) {
+    return;
+  }
+
+  await prisma.$executeRawUnsafe(`ALTER TABLE "${table}" ADD COLUMN ${columnName} ${definition}`);
+}
+
+async function ensureDatabaseSchema() {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "User" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "phone" TEXT NOT NULL,
+      "role" TEXT NOT NULL DEFAULT 'passenger',
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "User_phone_key" ON "User"("phone");
+  `);
+
+  await prisma.$executeRawUnsafe(`UPDATE "User" SET "role" = 'agent' WHERE "role" = 'driver'`);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "OtpCode" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "phone" TEXT NOT NULL,
+      "code" TEXT NOT NULL,
+      "expiresAt" DATETIME NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "OtpCode_phone_key" ON "OtpCode"("phone");
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "Bus" (
+      "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "name" TEXT NOT NULL,
+      "driver" TEXT,
+      "seatsLeft" INTEGER NOT NULL DEFAULT 18,
+      "totalSeats" INTEGER NOT NULL DEFAULT 18,
+      "status" TEXT NOT NULL,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "Registration" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "type" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "subtitle" TEXT NOT NULL,
+      "approved" BOOLEAN NOT NULL DEFAULT false,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "Booking" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "phone" TEXT NOT NULL,
+      "busId" INTEGER NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'confirmed',
+      "paymentStatus" TEXT NOT NULL DEFAULT 'paid',
+      "seatNumber" INTEGER,
+      "notes" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "Booking_phone_idx" ON "Booking"("phone");
+  `);
+
+  await ensureColumn("User", "role", "TEXT NOT NULL DEFAULT 'passenger'");
+  await ensureColumn("Booking", "status", "TEXT NOT NULL DEFAULT 'confirmed'");
+  await ensureColumn("Booking", "paymentStatus", "TEXT NOT NULL DEFAULT 'paid'");
+  await ensureColumn("Booking", "seatNumber", "INTEGER");
+  await ensureColumn("Booking", "notes", "TEXT");
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "SystemState" (
+      "id" INTEGER NOT NULL PRIMARY KEY DEFAULT 1,
+      "agentMessage" TEXT NOT NULL,
+      "agentNote" TEXT NOT NULL,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "SupportTicket" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "phone" TEXT NOT NULL,
+      "role" TEXT NOT NULL,
+      "subject" TEXT NOT NULL,
+      "message" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'open',
+      "adminNote" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await ensureColumn("User", "name", "TEXT");
+  await ensureColumn("Bus", "carNumber", '"carNumber" TEXT');
+  await ensureColumn("Bus", "carType", '"carType" TEXT');
+  await ensureColumn("Bus", "journeyId", '"journeyId" TEXT');
+
+  // Journey table
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "Journey" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "origin" TEXT NOT NULL,
+      "destination" TEXT NOT NULL,
+      "departureTime" DATETIME NOT NULL,
+      "estimatedArrival" DATETIME,
+      "fare" REAL,
+      "status" TEXT NOT NULL DEFAULT 'scheduled',
+      "notes" TEXT,
+      "agentPhone" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  await ensureColumn("Booking", "journeyId", "TEXT");
+
+  await ensureColumn("SystemState", "fare", "REAL NOT NULL DEFAULT 70");
+}
+
+async function seedDatabase() {
+  const systemState = await prisma.systemState.findUnique({
+    where: { id: 1 },
+  });
+
+  if (!systemState) {
+    await prisma.systemState.create({
+      data: {
+        id: 1,
+        agentMessage: "Agent has opened booking for the next bus. Stay ready.",
+        agentNote: "4 seats left. Finalizing boarding details.",
+      },
+    });
+  }
+
+  const busCount = await prisma.bus.count();
+
+  if (busCount === 0) {
+    await prisma.bus.createMany({
+      data: [
+        {
+          name: "VIP Sprinter",
+          driver: "Kwame Asante",
+          seatsLeft: 4,
+          totalSeats: 18,
+          status: "ACTIVE",
+          sortOrder: 1,
+        },
+        {
+          name: "VIP Sprinter 2",
+          status: "QUEUED",
+          sortOrder: 2,
+        },
+        {
+          name: "VIP Sprinter 3",
+          status: "QUEUED",
+          sortOrder: 3,
+        },
+      ],
+    });
+  }
+}
+
+async function getBusState(journeyId?: string): Promise<BusState> {
+  await seedDatabase();
+
+  let activeBus: any = null;
+
+  if (journeyId) {
+    activeBus = await prisma.bus.findFirst({
+      where: { journeyId, status: "ACTIVE" },
+      orderBy: { sortOrder: "asc" },
+    });
+    if (!activeBus) {
+      activeBus = await prisma.bus.findFirst({
+        where: { journeyId },
+        orderBy: { sortOrder: "asc" },
+      });
+    }
+  }
+
+  if (!activeBus) {
+    activeBus = await prisma.bus.findFirst({
+      where: { status: "ACTIVE" },
+      orderBy: { sortOrder: "asc" },
+    });
+  }
+
+  if (!activeBus) {
+    activeBus = await prisma.bus.create({
+      data: {
+        name: "VIP Sprinter",
+        driver: "Kwame Asante",
+        seatsLeft: 4,
+        totalSeats: 18,
+        status: "ACTIVE",
+        sortOrder: 1,
+      },
+    });
+  }
+
+  const whereQueued: any = { status: "QUEUED" };
+  if (journeyId) {
+    whereQueued.journeyId = journeyId;
+  }
+
+  const queuedBuses = await prisma.bus.findMany({
+    where: whereQueued,
+    orderBy: { sortOrder: "asc" },
+  });
+
+  const systemState = await prisma.systemState.findUniqueOrThrow({
+    where: { id: 1 },
+  });
+
+  const pendingRegistrations = await prisma.registration.findMany({
+    where: { approved: false },
+    orderBy: { createdAt: "desc" },
+  });
+
+  return {
+    activeBus: {
+      id: activeBus.id,
+      name: activeBus.name,
+      driver: activeBus.driver ?? "TBD Driver",
+      carNumber: (activeBus as any).carNumber ?? null,
+      carType: (activeBus as any).carType ?? null,
+      seatsLeft: activeBus.seatsLeft,
+      totalSeats: activeBus.totalSeats,
+    },
+    queuedBuses: queuedBuses.map((bus) => ({
+      id: bus.id,
+      name: bus.name,
+      driver: bus.driver ?? null,
+      carNumber: (bus as any).carNumber ?? null,
+      carType: (bus as any).carType ?? null,
+      seatsLeft: bus.seatsLeft,
+      totalSeats: bus.totalSeats,
+    })),
+    agentMessage: systemState.agentMessage,
+    agentNote: systemState.agentNote,
+    fare: (systemState as any).fare ?? 70,
+    pendingRegistrations: pendingRegistrations.map((registration) => ({
+      id: registration.id,
+      type: registration.type as "vehicle" | "driver",
+      title: registration.title,
+      subtitle: registration.subtitle,
+    })),
+  };
+}
+
+async function verifyPaystackPayment(reference: string, expectedAmountKobo: number): Promise<boolean> {
+  const secretKey = process.env.PAYSTACK_SECRET_KEY;
+  if (!secretKey) {
+    // In dev mode without secret key, skip verification
+    console.warn('PAYSTACK_SECRET_KEY not set — skipping payment verification (dev mode)');
+    return true;
+  }
+  try {
+    const res = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+      headers: { Authorization: `Bearer ${secretKey}` },
+    });
+    const data = await res.json() as { status: boolean; data?: { status: string; amount: number } };
+    return data.status === true && data.data?.status === 'success' && (data.data?.amount ?? 0) >= expectedAmountKobo;
+  } catch (err) {
+    console.error('Paystack verification error:', err);
+    return false;
+  }
+}
+
+app.get("/health", async (_req: Request, res: Response) => {
+  await prisma.$queryRaw`SELECT 1`;
+
+  res.json({
+    ok: true,
+    service: "skipq-backend",
+    database: "connected",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.post("/auth/send-otp", async (req: Request, res: Response) => {
+  const phone = normalizePhone(req.body.phone);
+  const role = normalizeRole(req.body.role);
+
+  if (phone.length < 9) {
+    return sendError(res, 400, "Enter a valid phone number.");
+  }
+
+  const code = createOtp();
+
+  await prisma.otpCode.upsert({
+    where: { phone },
+    update: {
+      code,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    },
+    create: {
+      phone,
+      code,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    },
+  });
+
+  console.log(`OTP for ${phone}: ${code}`);
+
+  res.json({
+    message: "OTP sent successfully.",
+    phone,
+    role,
+    ...(process.env.NODE_ENV !== "production" ? { code } : {}),
+  });
+});
+
+app.post("/auth/verify-otp", async (req: Request, res: Response) => {
+  const phone = normalizePhone(req.body.phone);
+  const code = String(req.body.code ?? "").trim();
+  const role = normalizeRole(req.body.role);
+
+  if (!phone || !code) {
+    return sendError(res, 400, "Phone and OTP code are required.");
+  }
+
+  const record = await prisma.otpCode.findUnique({
+    where: { phone },
+  });
+
+  if (!record) {
+    return sendError(res, 400, "Request a new OTP before verifying.");
+  }
+
+  if (record.expiresAt < new Date()) {
+    await prisma.otpCode.delete({ where: { phone } });
+    return sendError(res, 400, "OTP has expired. Request a new one.");
+  }
+
+  if (record.code !== code) {
+    return sendError(res, 401, "Invalid OTP code.");
+  }
+
+  const requestedRole = normalizeRole(req.body.role);
+
+  const user = await prisma.user.upsert({
+    where: { phone },
+    update: { role: requestedRole },
+    create: { phone, role: requestedRole },
+  });
+
+  await prisma.otpCode.delete({
+    where: { phone },
+  });
+
+  const token = jwt.sign({ phone: user.phone, role: user.role }, jwtSecret, {
+    expiresIn: "7d",
+    subject: user.phone,
+  });
+
+  res.json({
+    message: "OTP verified successfully.",
+    token,
+    user: {
+      phone: user.phone,
+      role: user.role,
+    },
+  });
+});
+
+app.get("/auth/me", authenticateRequest, (req: AuthenticatedRequest, res: Response) => {
+  res.json({
+    ok: true,
+    user: {
+      phone: req.user?.phone,
+      role: req.user?.role ?? "passenger",
+    },
+  });
+});
+
+app.get("/bus-state", authenticateRequest, async (req: Request, res: Response) => {
+  const journeyId = typeof req.query.journeyId === 'string' ? req.query.journeyId.trim() : undefined;
+  res.json(await getBusState(journeyId));
+});
+
+app.post("/bus-state/activate-next", authenticateRequest, async (_req: Request, res: Response) => {
+  const nextBus = await prisma.bus.findFirst({
+    where: { status: "QUEUED" },
+    orderBy: { sortOrder: "asc" },
+  });
+
+  if (!nextBus) {
+    await prisma.systemState.update({
+      where: { id: 1 },
+      data: {
+        agentMessage: "No scheduled bus is available for activation.",
+      },
+    });
+
+    return res.json(await getBusState());
+  }
+
+  await prisma.$transaction([
+    prisma.bus.updateMany({
+      where: { status: "ACTIVE" },
+      data: { status: "QUEUED" },
+    }),
+    prisma.bus.update({
+      where: { id: nextBus.id },
+      data: {
+        status: "ACTIVE",
+        driver: "TBD Driver",
+        seatsLeft: 18,
+        totalSeats: 18,
+      },
+    }),
+    prisma.systemState.update({
+      where: { id: 1 },
+      data: {
+        agentMessage: `Agent activated ${nextBus.name}. Loading passengers now.`,
+        agentNote: "Next bus is live and ready for boarding.",
+      },
+    }),
+  ]);
+
+  res.json(await getBusState());
+});
+
+app.post("/bookings", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const paystackRef = req.body?.paystackRef ? String(req.body.paystackRef).trim() : null;
+  if (process.env.PAYSTACK_SECRET_KEY && paystackRef) {
+    const sysState = await prisma.$queryRaw<Array<{fare: number}>>`SELECT fare FROM SystemState WHERE id = 1 LIMIT 1`;
+    const fareGhs = sysState?.[0]?.fare ?? 70;
+    const verified = await verifyPaystackPayment(paystackRef, fareGhs * 100);
+    if (!verified) {
+      return sendError(res, 402, 'Payment could not be verified. Please try again.');
+    }
+  }
+
+  const phone = normalizePhone(req.body?.phone ?? req.user?.phone ?? "");
+
+  if (!phone) {
+    return sendError(res, 400, "Phone number is required.");
+  }
+
+  const reqJourneyId = req.body?.journeyId ? String(req.body.journeyId).trim() : null;
+
+  let activeBus = null;
+  if (reqJourneyId) {
+    activeBus = await prisma.bus.findFirst({
+      where: { journeyId: reqJourneyId, status: "ACTIVE" },
+      orderBy: { sortOrder: "asc" },
+    });
+    if (!activeBus) {
+      activeBus = await prisma.bus.findFirst({
+        where: { journeyId: reqJourneyId, status: "QUEUED" },
+        orderBy: { sortOrder: "asc" },
+      });
+    }
+  }
+
+  if (!activeBus) {
+    activeBus = await prisma.bus.findFirst({
+      where: { status: "ACTIVE" },
+      orderBy: { sortOrder: "asc" },
+    });
+  }
+
+  if (!activeBus) {
+    return sendError(res, 404, "No active or queued bus is available for this journey.");
+  }
+
+  if (activeBus.seatsLeft <= 0) {
+    return sendError(res, 400, "This bus has no seats left.");
+  }
+
+  const existingBooking = await prisma.booking.findFirst({
+    where: {
+      phone,
+      busId: activeBus.id,
+    },
+  });
+
+  if (existingBooking) {
+    return sendError(res, 409, "You already have a booking for this bus.");
+  }
+
+  const seatNumber = req.body?.seatNumber ? Number(req.body.seatNumber) : null;
+  if (!seatNumber) {
+    return sendError(res, 400, "Please select a seat number on the seat map before booking.");
+  }
+
+  await prisma.$transaction([
+    prisma.booking.create({
+      data: {
+        phone,
+        busId: activeBus.id,
+        journeyId: req.body?.journeyId ? String(req.body.journeyId).trim() : null,
+        status: "confirmed",
+        paymentStatus: "paid",
+        seatNumber,
+        notes: "Booked via SkipQ app",
+      },
+    }),
+    prisma.bus.update({
+      where: { id: activeBus.id },
+      data: {
+        seatsLeft: activeBus.seatsLeft - 1,
+      },
+    }),
+    prisma.systemState.update({
+      where: { id: 1 },
+      data: {
+        agentMessage: `Passenger ${phone} booked a seat on ${activeBus.name}.`,
+      },
+    }),
+  ]);
+
+  // Update user name if provided
+  const name = req.body?.name ? String(req.body.name).trim() : null;
+  if (name) {
+    await prisma.user.update({
+      where: { phone },
+      data: { name },
+    }).catch(() => {});
+  }
+
+  res.status(201).json(await getBusState());
+});
+
+app.get("/agent/bookings", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const activeBus = await prisma.bus.findFirst({
+    where: { status: "ACTIVE" },
+    orderBy: { sortOrder: "asc" },
+  });
+
+  const where = req.user?.role === "agent" && activeBus
+    ? { busId: activeBus.id }
+    : {};
+
+  const bookings = await prisma.booking.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+
+  res.json({
+    bookings,
+    activeBus: activeBus ? { id: activeBus.id, name: activeBus.name } : null,
+  });
+});
+
+app.post("/agent/bookings/:id/confirm", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const bookingId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+
+  if (!booking) {
+    return sendError(res, 404, "Booking not found.");
+  }
+
+  const updated = await prisma.booking.update({
+    where: { id: bookingId },
+    data: {
+      status: "boarded",
+      notes: `${booking.notes ?? "Booking"} | Confirmed by ${req.user?.role ?? "agent"}`,
+    },
+  });
+
+  res.json({ ok: true, booking: updated });
+});
+
+app.get("/admin/bookings", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const bookings = await prisma.booking.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+
+  res.json({ bookings });
+});
+
+app.post("/bookings/:id/pay", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const bookingId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+
+  if (!booking) {
+    return sendError(res, 404, "Booking not found.");
+  }
+
+  const updated = await prisma.booking.update({
+    where: { id: bookingId },
+    data: {
+      paymentStatus: "paid",
+      status: "confirmed",
+      notes: `${booking.notes ?? "Booking"} | Payment completed`,
+    },
+  });
+
+  res.json({ ok: true, booking: updated });
+});
+
+app.post("/registrations", authenticateRequest, async (req: Request, res: Response) => {
+  const type = String(req.body.type ?? "").trim();
+  const title = String(req.body.title ?? "").trim();
+  const subtitle = String(req.body.subtitle ?? "").trim();
+
+  if (type !== "vehicle" && type !== "driver") {
+    return sendError(res, 400, "Registration type must be vehicle or driver.");
+  }
+
+  if (!title || !subtitle) {
+    return sendError(res, 400, "Title and subtitle are required.");
+  }
+
+  await prisma.$transaction([
+    prisma.registration.create({
+      data: {
+        type,
+        title,
+        subtitle,
+      },
+    }),
+    prisma.systemState.update({
+      where: { id: 1 },
+      data: {
+        agentMessage: `New ${type} registration submitted for approval.`,
+      },
+    }),
+  ]);
+
+  res.status(201).json(await getBusState());
+});
+
+app.post("/registrations/:id/approve", authenticateRequest, async (req: Request, res: Response) => {
+  const registrationId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+
+  const registration = await prisma.registration.findUnique({
+    where: { id: registrationId },
+  });
+
+  if (!registration || registration.approved) {
+    return sendError(res, 404, "Registration request not found.");
+  }
+
+  await prisma.$transaction([
+    prisma.registration.update({
+      where: { id: registrationId },
+      data: { approved: true },
+    }),
+    prisma.systemState.update({
+      where: { id: 1 },
+      data: {
+        agentMessage: "A registration request was approved by super admin.",
+      },
+    }),
+  ]);
+
+  res.json(await getBusState());
+});
+
+// --- Passenger: Get own bookings ---
+app.get("/my/bookings", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const bookings = await prisma.booking.findMany({
+    where: { phone: req.user?.phone ?? "" },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+
+  res.json({ bookings });
+});
+
+// --- Passenger: Cancel booking with 4-hour confirmation penalty check ---
+app.delete("/my/bookings/:id", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const bookingId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+
+  if (!booking || booking.phone !== req.user?.phone) {
+    return sendError(res, 404, "Booking not found.");
+  }
+
+  if (booking.status === "cancelled" || booking.status === "boarded") {
+    return sendError(res, 400, `Cannot cancel a booking that is already ${booking.status}.`);
+  }
+
+  // Calculate time elapsed since booking confirmation (createdAt)
+  const hoursElapsed = (Date.now() - new Date(booking.createdAt).getTime()) / (1000 * 60 * 60);
+
+  const sysState = await prisma.$queryRaw<Array<{fare: number}>>`SELECT fare FROM SystemState WHERE id = 1 LIMIT 1`;
+  const fareGhs = sysState?.[0]?.fare ?? 70;
+
+  const isOverGracePeriod = hoursElapsed > 4;
+  const penaltyRate = isOverGracePeriod ? 0.25 : 0;
+  const penaltyAmount = fareGhs * penaltyRate;
+  const refundAmount = fareGhs - penaltyAmount;
+
+  await prisma.$transaction([
+    prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "cancelled",
+        notes: `Cancelled by user after ${hoursElapsed.toFixed(1)}h. ${isOverGracePeriod ? '25% penalty applied (GHS ' + penaltyAmount.toFixed(2) + ')' : 'Full refund (GHS ' + fareGhs.toFixed(2) + ')'}`,
+      },
+    }),
+    prisma.$executeRawUnsafe(
+      `UPDATE "Bus" SET "seatsLeft" = "seatsLeft" + 1 WHERE "id" = ?`,
+      booking.busId
+    ),
+  ]);
+
+  res.json({
+    ok: true,
+    hoursElapsed: Number(hoursElapsed.toFixed(1)),
+    isOverGracePeriod,
+    penaltyAmount,
+    refundAmount,
+    fareGhs,
+    message: isOverGracePeriod
+      ? `Booking cancelled after 4 hours of confirmation. A 25% late cancellation fee (GHS ${penaltyAmount.toFixed(2)}) was applied. Refund amount: GHS ${refundAmount.toFixed(2)}`
+      : `Booking cancelled within 4 hours of confirmation. Full refund of GHS ${refundAmount.toFixed(2)} processed.`
+  });
+});
+
+// --- Passenger: Free rebook for missed bus ---
+app.post("/my/bookings/:id/rebook", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const bookingId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+
+  if (!booking || booking.phone !== req.user?.phone) {
+    return sendError(res, 404, "Booking not found.");
+  }
+
+  const newJourneyId = req.body?.journeyId ? String(req.body.journeyId).trim() : null;
+  if (!newJourneyId) {
+    return sendError(res, 400, "Please select a trip for your rebooking.");
+  }
+
+  let newBus = await prisma.bus.findFirst({
+    where: { journeyId: newJourneyId, status: "ACTIVE" },
+    orderBy: { sortOrder: "asc" },
+  });
+  if (!newBus) {
+    newBus = await prisma.bus.findFirst({
+      where: { journeyId: newJourneyId, status: "QUEUED" },
+      orderBy: { sortOrder: "asc" },
+    });
+  }
+  if (!newBus) {
+    return sendError(res, 404, "No bus available for this selected trip.");
+  }
+  if (newBus.seatsLeft <= 0) {
+    return sendError(res, 400, "The selected bus is currently full.");
+  }
+
+  const newSeatNumber = req.body?.seatNumber ? Number(req.body.seatNumber) : (newBus.totalSeats - newBus.seatsLeft + 1);
+
+  await prisma.$transaction([
+    prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        busId: newBus.id,
+        journeyId: newJourneyId,
+        status: "confirmed",
+        paymentStatus: "rebooked_free",
+        seatNumber: newSeatNumber,
+        notes: `Rebooked for free from previous trip`,
+      },
+    }),
+    prisma.bus.update({
+      where: { id: newBus.id },
+      data: { seatsLeft: newBus.seatsLeft - 1 },
+    }),
+    prisma.$executeRawUnsafe(
+      `UPDATE "Bus" SET "seatsLeft" = "seatsLeft" + 1 WHERE "id" = ?`,
+      booking.busId
+    ),
+  ]);
+
+  res.json({ ok: true, message: `Successfully rebooked onto ${newBus.name} (Seat #${newSeatNumber}) for free!` });
+});
+
+// --- Support Tickets ---
+app.post("/support/tickets", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const subject = String(req.body.subject ?? "").trim();
+  const message = String(req.body.message ?? "").trim();
+
+  if (!subject || !message) {
+    return sendError(res, 400, "Subject and message are required.");
+  }
+
+  const ticket = await prisma.supportTicket.create({
+    data: {
+      phone: req.user?.phone ?? "",
+      role: req.user?.role ?? "passenger",
+      subject,
+      message,
+    },
+  });
+
+  res.status(201).json({ ok: true, ticket });
+});
+
+app.get("/support/tickets", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const tickets = await prisma.supportTicket.findMany({
+    where: { phone: req.user?.phone ?? "" },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+
+  res.json({ tickets });
+});
+
+// --- Admin endpoints ---
+app.get("/admin/tickets", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const tickets = await prisma.supportTicket.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+
+  res.json({ tickets });
+});
+
+app.patch("/admin/tickets/:id", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const ticketId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const ticket = await prisma.supportTicket.findUnique({ where: { id: ticketId } });
+
+  if (!ticket) {
+    return sendError(res, 404, "Ticket not found.");
+  }
+
+  const status = req.body.status ? String(req.body.status).trim() : ticket.status;
+  const adminNote = req.body.adminNote !== undefined ? String(req.body.adminNote).trim() : ticket.adminNote;
+
+  const updated = await prisma.supportTicket.update({
+    where: { id: ticketId },
+    data: { status, adminNote },
+  });
+
+  res.json({ ok: true, ticket: updated });
+});
+
+app.get("/admin/stats", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const [totalBookings, totalUsers, openTickets, activeBuses, totalJourneys, sysState] = await Promise.all([
+    prisma.booking.count(),
+    prisma.user.count(),
+    prisma.supportTicket.count({ where: { status: "open" } }),
+    prisma.bus.count({ where: { status: "ACTIVE" } }),
+    prisma.journey.count(),
+    prisma.systemState.findUnique({ where: { id: 1 } }),
+  ]);
+
+  const globalFare = sysState?.fare ?? 70;
+  const totalRevenue = totalBookings * globalFare;
+
+  res.json({
+    totalBookings,
+    totalUsers,
+    totalRevenue,
+    openTickets,
+    activeBuses,
+    totalJourneys,
+    globalFare,
+  });
+});
+
+app.get("/admin/journeys", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const journeys = await prisma.journey.findMany({
+    orderBy: { departureTime: 'desc' },
+    take: 100,
+  });
+
+  const withCounts = await Promise.all(
+    journeys.map(async (j) => {
+      const booked = await prisma.booking.count({ where: { journeyId: j.id } });
+      const buses = await prisma.bus.count({ where: { journeyId: j.id } });
+      return { ...j, bookedCount: booked, busCount: buses };
+    })
+  );
+
+  res.json({ journeys: withCounts });
+});
+
+app.get("/admin/users", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const users = await prisma.user.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+
+  res.json({ users });
+});
+
+// --- Super Admin: Provision Staff Account (Field Agent or Super Admin) ---
+app.post("/admin/users", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const phone = normalizePhone(req.body.phone);
+  const targetRole = normalizeRole(req.body.role);
+
+  if (!phone || phone.length < 9) {
+    return sendError(res, 400, "Valid phone number is required.");
+  }
+
+  if (targetRole !== "agent" && targetRole !== "super_admin" && targetRole !== "passenger") {
+    return sendError(res, 400, "Invalid role. Role must be field agent ('agent'), super admin ('super_admin'), or passenger.");
+  }
+
+  const user = await prisma.user.upsert({
+    where: { phone },
+    update: { role: targetRole },
+    create: { phone, role: targetRole },
+  });
+
+  res.json({
+    ok: true,
+    message: `Account for ${user.phone} successfully assigned role '${user.role}'.`,
+    user,
+  });
+});
+
+app.delete("/admin/users/:id", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const userId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+
+  if (!user) {
+    return sendError(res, 404, "User not found.");
+  }
+
+  await prisma.user.delete({ where: { id: userId } });
+
+  res.json({ ok: true, message: "User deleted." });
+});
+
+// --- Passenger: Cancel own booking ---
+app.delete("/my/bookings/:id", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const bookingId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+
+  if (!booking || booking.phone !== req.user?.phone) {
+    return sendError(res, 404, 'Booking not found.');
+  }
+
+  if (booking.status === 'boarded') {
+    return sendError(res, 400, 'Cannot cancel a booking that has already boarded.');
+  }
+
+  // Restore seat count
+  await prisma.$transaction([
+    prisma.booking.delete({ where: { id: bookingId } }),
+    prisma.bus.update({
+      where: { id: booking.busId },
+      data: { seatsLeft: { increment: 1 } },
+    }),
+  ]);
+
+  res.json({ ok: true, message: 'Booking cancelled.' });
+});
+
+// --- User: Update own profile name ---
+app.patch("/me", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const name = req.body?.name ? String(req.body.name).trim() : null;
+  if (!name || name.length < 2) {
+    return sendError(res, 400, 'Name must be at least 2 characters.');
+  }
+
+  const user = await prisma.user.update({
+    where: { phone: req.user?.phone ?? '' },
+    data: { name },
+  }).catch(() => null);
+
+  if (!user) {
+    return sendError(res, 404, 'User not found.');
+  }
+
+  res.json({ ok: true, user });
+});
+
+// --- Admin: Get current system state ---
+app.get("/admin/system-state", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const state = await prisma.systemState.findUnique({ where: { id: 1 } });
+  res.json({ state });
+});
+
+// --- Admin: Update station announcement ---
+app.patch("/admin/system-state", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const agentMessage = req.body?.agentMessage !== undefined ? String(req.body.agentMessage).trim() : null;
+  const agentNote = req.body?.agentNote !== undefined ? String(req.body.agentNote).trim() : null;
+
+  const fareInput = req.body?.fare !== undefined ? Number(req.body.fare) : null;
+  const data: { agentMessage?: string; agentNote?: string; fare?: number } = {};
+  if (agentMessage !== null) data.agentMessage = agentMessage;
+  if (agentNote !== null) data.agentNote = agentNote;
+  if (fareInput !== null && !isNaN(fareInput) && fareInput > 0) data.fare = fareInput;
+
+  if (Object.keys(data).length === 0) {
+    return sendError(res, 400, 'Provide agentMessage or agentNote to update.');
+  }
+
+  const state = await prisma.systemState.upsert({
+    where: { id: 1 },
+    update: data,
+    create: { id: 1, agentMessage: data.agentMessage ?? '', agentNote: data.agentNote ?? '' },
+  });
+
+  res.json({ ok: true, state });
+});
+
+// --- Admin: Add new bus ---
+app.post("/admin/buses", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const name = String(req.body?.name ?? '').trim();
+  const driver = req.body?.driver ? String(req.body.driver).trim() : null;
+  const totalSeats = Number(req.body?.totalSeats ?? 18);
+
+  if (!name) {
+    return sendError(res, 400, 'Bus name is required.');
+  }
+
+  const maxOrder = await prisma.bus.findFirst({ orderBy: { sortOrder: 'desc' } });
+  const sortOrder = (maxOrder?.sortOrder ?? 0) + 1;
+
+  const bus = await prisma.bus.create({
+    data: { name, driver, totalSeats, seatsLeft: totalSeats, status: 'QUEUED', sortOrder },
+  });
+
+  res.status(201).json({ ok: true, bus });
+});
+
+// --- Admin: Edit bus ---
+app.patch("/admin/buses/:id", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const bus = await prisma.bus.findUnique({ where: { id: busId } });
+
+  if (!bus) {
+    return sendError(res, 404, 'Bus not found.');
+  }
+
+  const data: { name?: string; driver?: string | null; totalSeats?: number; status?: string } = {};
+  if (req.body?.name) data.name = String(req.body.name).trim();
+  if (req.body?.driver !== undefined) data.driver = req.body.driver ? String(req.body.driver).trim() : null;
+  if (req.body?.totalSeats) data.totalSeats = Number(req.body.totalSeats);
+  if (req.body?.status) data.status = String(req.body.status).trim();
+
+  const updated = await prisma.bus.update({ where: { id: busId }, data });
+  res.json({ ok: true, bus: updated });
+});
+
+// --- Admin: Delete bus ---
+app.delete("/admin/buses/:id", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const bus = await prisma.bus.findUnique({ where: { id: busId } });
+
+  if (!bus) {
+    return sendError(res, 404, 'Bus not found.');
+  }
+
+  if (bus.status === 'ACTIVE') {
+    return sendError(res, 400, 'Cannot delete the currently active bus.');
+  }
+
+  await prisma.bus.delete({ where: { id: busId } });
+  res.json({ ok: true, message: 'Bus deleted.' });
+});
+
+// --- Admin: Get all buses ---
+app.get("/admin/buses", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const buses = await prisma.bus.findMany({ orderBy: { sortOrder: 'asc' } });
+  res.json({ buses });
+});
+
+// --- Admin: Get bookings per day (last 7 days) for chart ---
+app.get("/admin/bookings-chart", authenticateRequest, authorizeRoles(["super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const rows = await prisma.$queryRaw<Array<{ day: string; count: number }>>` 
+    SELECT date(createdAt) as day, count(*) as count
+    FROM Booking
+    WHERE createdAt >= datetime('now', '-7 days')
+    GROUP BY date(createdAt)
+    ORDER BY day ASC
+  `;
+  res.json({ chart: rows });
+});
+
+// --- Agent: Get full fleet view (active bus + queued buses) ---
+app.get("/agent/fleet", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const activeBus = await prisma.bus.findFirst({
+    where: { status: "ACTIVE" },
+    orderBy: { sortOrder: "asc" },
+  });
+
+  const queuedBuses = await prisma.bus.findMany({
+    where: { status: "QUEUED" },
+    orderBy: { sortOrder: "asc" },
+  });
+
+  res.json({ activeBus, queuedBuses });
+});
+
+// --- Agent: Update bus details (carNumber, carType, driver name) ---
+app.patch("/agent/buses/:id", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const bus = await prisma.bus.findUnique({ where: { id: busId } });
+
+  if (!bus) {
+    return sendError(res, 404, "Bus not found.");
+  }
+
+  const setClauses: string[] = [];
+  const values: unknown[] = [];
+
+  if (req.body?.driver !== undefined) {
+    setClauses.push(`"driver" = ?`);
+    values.push(String(req.body.driver).trim() || 'TBD Driver');
+  }
+  if (req.body?.carNumber !== undefined) {
+    setClauses.push(`"carNumber" = ?`);
+    values.push(String(req.body.carNumber).trim());
+  }
+  if (req.body?.carType !== undefined) {
+    setClauses.push(`"carType" = ?`);
+    values.push(String(req.body.carType).trim());
+  }
+
+  if (setClauses.length === 0) {
+    return sendError(res, 400, 'Provide at least one field to update: driver, carNumber, or carType.');
+  }
+
+  values.push(busId);
+  await prisma.$executeRawUnsafe(
+    `UPDATE "Bus" SET ${setClauses.join(', ')}, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ?`,
+    ...values
+  );
+
+  const updated = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "id" = ${busId} LIMIT 1`;
+  res.json({ ok: true, bus: updated[0] ?? null });
+
+});
+
+// --- Agent: Get head count for active bus ---
+app.get("/agent/headcount", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const activeBus = await prisma.bus.findFirst({
+    where: { status: "ACTIVE" },
+    orderBy: { sortOrder: "asc" },
+  });
+
+  if (!activeBus) {
+    return res.json({ activeBusId: null, total: 0, boarded: 0, confirmed: 0 });
+  }
+
+  const [total, boarded] = await Promise.all([
+    prisma.booking.count({ where: { busId: activeBus.id } }),
+    prisma.booking.count({ where: { busId: activeBus.id, status: "boarded" } }),
+  ]);
+
+  res.json({
+    activeBusId: activeBus.id,
+    total,
+    boarded,
+    confirmed: total - boarded,
+  });
+});
+
+// ================================================================
+// JOURNEY ENDPOINTS
+// ================================================================
+
+// --- Agent: Create a journey ---
+app.post("/agent/journeys", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const origin = String(req.body?.origin ?? '').trim();
+  const destination = String(req.body?.destination ?? '').trim();
+  const departureTime = req.body?.departureTime ? new Date(req.body.departureTime) : null;
+  const estimatedArrival = req.body?.estimatedArrival ? new Date(req.body.estimatedArrival) : null;
+  const fare = req.body?.fare != null ? Number(req.body.fare) : null;
+  const notes = req.body?.notes ? String(req.body.notes).trim() : null;
+
+  if (!origin || !destination) {
+    return sendError(res, 400, 'Origin and destination are required.');
+  }
+  if (!departureTime || isNaN(departureTime.getTime())) {
+    return sendError(res, 400, 'A valid departureTime is required (ISO 8601 string).');
+  }
+
+  const journey = await prisma.journey.create({
+    data: {
+      origin,
+      destination,
+      departureTime,
+      estimatedArrival,
+      fare,
+      notes,
+      agentPhone: req.user?.phone ?? 'unknown',
+      status: 'scheduled',
+    },
+  });
+
+  res.status(201).json({ ok: true, journey });
+});
+
+// --- Agent: List today's journeys ---
+app.get("/agent/journeys", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (_req: AuthenticatedRequest, res: Response) => {
+  const journeys = await prisma.journey.findMany({
+    orderBy: { createdAt: 'desc' },
+  });
+
+  const journeysWithDetails = await Promise.all(
+    journeys.map(async (j) => {
+      const bookingCount = await prisma.booking.count({ where: { journeyId: j.id } });
+      const busRows = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${j.id}`;
+      const activeBus = busRows.find((b: any) => b.status === "ACTIVE") || busRows[0] || null;
+      return {
+        ...j,
+        bookingCount,
+        busCount: busRows.length,
+        activeBus,
+      };
+    })
+  );
+
+  res.json({ journeys: journeysWithDetails });
+});
+
+// --- Agent: Add bus to journey ---
+app.post("/agent/journeys/:id/buses", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const journey = await prisma.journey.findUnique({ where: { id: journeyId } });
+  if (!journey) return sendError(res, 404, "Journey not found.");
+
+  const carNumber = String(req.body?.carNumber ?? "").trim();
+  const carType = String(req.body?.carType ?? "Sprinter").trim();
+  const driver = String(req.body?.driver ?? "").trim() || "TBD Driver";
+  const totalSeats = Number(req.body?.totalSeats ?? 18);
+
+  if (!carNumber) {
+    return sendError(res, 400, "Car plate number is required.");
+  }
+
+  const existingActive = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${journeyId} AND "status" = 'ACTIVE' LIMIT 1`;
+  const busStatus = existingActive.length === 0 ? "ACTIVE" : "QUEUED";
+
+  const countResult = await prisma.$queryRaw<Array<{ count: number }>>`SELECT COUNT(*) as count FROM "Bus" WHERE "journeyId" = ${journeyId}`;
+  const sortOrder = Number(countResult[0]?.count ?? 0) + 1;
+  const name = `${carType} (${carNumber})`;
+
+  await prisma.$executeRawUnsafe(
+    `INSERT INTO "Bus" ("name", "driver", "journeyId", "carNumber", "carType", "seatsLeft", "totalSeats", "status", "sortOrder", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+    name, driver, journeyId, carNumber, carType, totalSeats, totalSeats, busStatus, sortOrder
+  );
+
+  const createdBus = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${journeyId} ORDER BY id DESC LIMIT 1`;
+
+  res.status(201).json({ ok: true, bus: createdBus[0] });
+});
+
+// --- Agent: Get journey detail with buses and bookings ---
+app.get("/agent/journeys/:id/detail", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const journey = await prisma.journey.findUnique({ where: { id: journeyId } });
+  if (!journey) return sendError(res, 404, "Journey not found.");
+
+  const buses = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${journeyId} ORDER BY "sortOrder" ASC, id ASC`;
+  const bookings = await prisma.booking.findMany({
+    where: { journeyId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const totalBookings = bookings.length;
+  const boardedCount = bookings.filter(b => b.status === "boarded").length;
+  const confirmedCount = totalBookings - boardedCount;
+
+  res.json({
+    journey,
+    buses,
+    bookings,
+    headCount: { total: totalBookings, boarded: boardedCount, confirmed: confirmedCount }
+  });
+});
+
+// --- Agent: Activate next bus for journey ---
+app.post("/agent/journeys/:id/activate-next", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+
+  // Get active bus for this journey
+  const activeBuses = await prisma.$queryRaw<any[]>`SELECT id FROM "Bus" WHERE "journeyId" = ${journeyId} AND "status" = 'ACTIVE' LIMIT 1`;
+  if (activeBuses.length > 0) {
+    const activeBusId = activeBuses[0].id;
+    // Mark unboarded passengers on this departing bus as 'missed_bus' so they can rebook for free
+    await prisma.booking.updateMany({
+      where: { busId: activeBusId, status: "confirmed" },
+      data: { status: "missed_bus" },
+    });
+  }
+
+  await prisma.$executeRawUnsafe(
+    `UPDATE "Bus" SET "status" = 'COMPLETED', "updatedAt" = CURRENT_TIMESTAMP WHERE "journeyId" = ? AND "status" = 'ACTIVE'`,
+    journeyId
+  );
+
+  const queued = await prisma.$queryRaw<any[]>`SELECT id FROM "Bus" WHERE "journeyId" = ${journeyId} AND "status" = 'QUEUED' ORDER BY "sortOrder" ASC, id ASC LIMIT 1`;
+  if (queued.length > 0) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "Bus" SET "status" = 'ACTIVE', "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ?`,
+      queued[0].id
+    );
+  }
+
+  const buses = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${journeyId} ORDER BY "sortOrder" ASC, id ASC`;
+  res.json({ ok: true, buses });
+});
+
+// --- Agent: Get bus manifest + standby list ---
+app.get("/agent/buses/:id/manifest", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const busRows = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "id" = ${busId} LIMIT 1`;
+  if (busRows.length === 0) return sendError(res, 404, "Bus not found.");
+
+  const bus = busRows[0];
+  const bookings = await prisma.booking.findMany({
+    where: { busId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  // Get standby passengers for this journey who are assigned to queued buses
+  const standbyBookings = bus.journeyId
+    ? await prisma.booking.findMany({
+        where: {
+          journeyId: bus.journeyId,
+          busId: { not: busId },
+          status: "confirmed",
+        },
+        orderBy: { createdAt: "asc" },
+      })
+    : [];
+
+  const total = bookings.length;
+  const boarded = bookings.filter(b => b.status === "boarded").length;
+
+  res.json({
+    bus,
+    bookings,
+    standbyBookings,
+    headCount: { total, boarded, confirmed: total - boarded }
+  });
+});
+
+// --- Agent: Move standby passenger to current bus ---
+app.post("/agent/buses/:id/standby-board", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const bookingId = req.body?.bookingId ? String(req.body.bookingId).trim() : null;
+
+  if (!bookingId) {
+    return sendError(res, 400, "Booking ID is required.");
+  }
+
+  const busRows = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "id" = ${busId} LIMIT 1`;
+  if (busRows.length === 0) return sendError(res, 404, "Target bus not found.");
+
+  const bus = busRows[0];
+  if (bus.seatsLeft <= 0) {
+    return sendError(res, 400, "This bus has no empty seats available for standby.");
+  }
+
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+  if (!booking) return sendError(res, 404, "Booking not found.");
+
+  const newSeatNumber = bus.totalSeats - bus.seatsLeft + 1;
+
+  await prisma.$transaction([
+    prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        busId: bus.id,
+        seatNumber: newSeatNumber,
+        status: "boarded",
+        notes: `Moved from queued bus to active bus as standby passenger`,
+      },
+    }),
+    prisma.bus.update({
+      where: { id: bus.id },
+      data: { seatsLeft: bus.seatsLeft - 1 },
+    }),
+    prisma.$executeRawUnsafe(
+      `UPDATE "Bus" SET "seatsLeft" = "seatsLeft" + 1 WHERE "id" = ?`,
+      booking.busId
+    ),
+  ]);
+
+  res.json({ ok: true, message: `Passenger ${booking.phone} moved onto ${bus.name} (Seat #${newSeatNumber}) and boarded!` });
+});
+
+// --- Agent: Delete bus from route ---
+app.delete("/agent/buses/:id", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const busRows = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "id" = ${busId} LIMIT 1`;
+  if (busRows.length === 0) return sendError(res, 404, "Bus not found.");
+
+  const bus = busRows[0];
+  await prisma.$executeRawUnsafe(`DELETE FROM "Bus" WHERE "id" = ?`, busId);
+
+  // If deleted bus was ACTIVE, promote next QUEUED bus on same journey
+  if (bus.status === "ACTIVE" && bus.journeyId) {
+    const queued = await prisma.$queryRaw<any[]>`SELECT id FROM "Bus" WHERE "journeyId" = ${bus.journeyId} AND "status" = 'QUEUED' ORDER BY "sortOrder" ASC LIMIT 1`;
+    if (queued.length > 0) {
+      await prisma.$executeRawUnsafe(`UPDATE "Bus" SET "status" = 'ACTIVE' WHERE "id" = ?`, queued[0].id);
+    }
+  }
+
+  res.json({ ok: true, message: "Bus removed successfully." });
+});
+
+// --- Passenger: Join Standby Queue for a trip/bus ---
+app.post("/my/standby", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const phone = req.user?.phone;
+  const journeyId = req.body?.journeyId ? String(req.body.journeyId).trim() : null;
+  const busIdInput = req.body?.busId ? Number(req.body.busId) : null;
+
+  if (!phone) return sendError(res, 401, "Authentication required.");
+
+  let bus = busIdInput
+    ? await prisma.bus.findUnique({ where: { id: busIdInput } })
+    : await prisma.bus.findFirst({
+        where: journeyId ? { journeyId } : { status: "ACTIVE" },
+        orderBy: { sortOrder: "asc" },
+      });
+
+  if (!bus) {
+    return sendError(res, 404, "No bus found for standby registration.");
+  }
+
+  const existing = await prisma.booking.findFirst({
+    where: { phone, busId: bus.id, status: "standby" },
+  });
+
+  if (existing) {
+    return res.json({ ok: true, message: "You are already on the standby queue for this bus.", booking: existing });
+  }
+
+  const booking = await prisma.booking.create({
+    data: {
+      phone,
+      busId: bus.id,
+      journeyId: bus.journeyId,
+      status: "standby",
+      paymentStatus: "pending",
+      notes: "Standby passenger queue registration",
+    },
+  });
+
+  res.json({
+    ok: true,
+    message: `You have successfully joined the standby queue for ${bus.name}!`,
+    booking,
+  });
+});
+
+// --- Agent: Reorder bus position in queue ---
+app.patch("/agent/buses/:id/reorder", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const direction = String(req.body?.direction ?? "").toLowerCase();
+
+  const busRows = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "id" = ${busId} LIMIT 1`;
+  if (busRows.length === 0) return sendError(res, 404, "Bus not found.");
+  const currentBus = busRows[0];
+  if (!currentBus.journeyId) return sendError(res, 400, "Bus is not linked to a route.");
+
+  const siblings = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${currentBus.journeyId} ORDER BY "sortOrder" ASC, id ASC`;
+  const currentIndex = siblings.findIndex((b: any) => b.id === busId);
+
+  if (currentIndex === -1) return sendError(res, 404, "Bus not found in queue.");
+
+  let targetIndex = -1;
+  if (direction === "up" && currentIndex > 0) targetIndex = currentIndex - 1;
+  else if (direction === "down" && currentIndex < siblings.length - 1) targetIndex = currentIndex + 1;
+
+  if (targetIndex !== -1) {
+    const targetBus = siblings[targetIndex];
+    const currentSort = currentBus.sortOrder;
+    const targetSort = targetBus.sortOrder;
+
+    await prisma.$executeRawUnsafe(`UPDATE "Bus" SET "sortOrder" = ? WHERE "id" = ?`, targetSort, currentBus.id);
+    await prisma.$executeRawUnsafe(`UPDATE "Bus" SET "sortOrder" = ? WHERE "id" = ?`, currentSort, targetBus.id);
+  }
+
+  const updatedBuses = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${currentBus.journeyId} ORDER BY "sortOrder" ASC, id ASC`;
+  res.json({ ok: true, buses: updatedBuses });
+});
+
+
+
+// --- Agent: Update journey ---
+app.patch("/agent/journeys/:id", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const journey = await prisma.journey.findUnique({ where: { id: journeyId } });
+
+  if (!journey) return sendError(res, 404, 'Journey not found.');
+
+  const data: any = {};
+  if (req.body?.origin) data.origin = String(req.body.origin).trim();
+  if (req.body?.destination) data.destination = String(req.body.destination).trim();
+  if (req.body?.departureTime) data.departureTime = new Date(req.body.departureTime);
+  if (req.body?.estimatedArrival) data.estimatedArrival = new Date(req.body.estimatedArrival);
+  if (req.body?.fare != null) data.fare = Number(req.body.fare);
+  if (req.body?.notes !== undefined) data.notes = req.body.notes ? String(req.body.notes).trim() : null;
+  if (req.body?.status) data.status = String(req.body.status).trim();
+
+  const updated = await prisma.journey.update({ where: { id: journeyId }, data });
+  res.json({ ok: true, journey: updated });
+});
+
+// --- Agent: Delete journey ---
+app.delete("/agent/journeys/:id", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const journey = await prisma.journey.findUnique({ where: { id: journeyId } });
+
+  if (!journey) return sendError(res, 404, 'Journey not found.');
+  if (journey.status === 'active') return sendError(res, 400, 'Cannot delete an active journey. Cancel it first.');
+
+  await prisma.journey.delete({ where: { id: journeyId } });
+  res.json({ ok: true, message: 'Journey deleted.' });
+});
+
+// --- Passenger: List available journeys today ---
+app.get("/journeys", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+  const journeys = await prisma.journey.findMany({
+    where: {
+      status: { in: ['scheduled', 'active'] },
+    },
+    orderBy: { departureTime: 'asc' },
+  });
+
+  // Filter by search client-side (origin or destination)
+  const filtered = search
+    ? journeys.filter(j =>
+        j.origin.toLowerCase().includes(search) ||
+        j.destination.toLowerCase().includes(search)
+      )
+    : journeys;
+
+  // Count bookings per journey so passengers know how full it is
+  const withCounts = await Promise.all(
+    filtered.map(async (j) => {
+      const booked = await prisma.booking.count({ where: { journeyId: j.id } });
+      const busRows = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "journeyId" = ${j.id}`;
+      return { ...j, bookedCount: booked, busCount: busRows.length };
+    })
+  );
+
+  // Get global fare as fallback
+  const sysState = await prisma.$queryRaw<Array<{fare: number}>>`SELECT fare FROM SystemState WHERE id = 1 LIMIT 1`;
+  const globalFare = sysState?.[0]?.fare ?? 70;
+
+  res.json({ journeys: withCounts, globalFare });
+});
+
+app.use(
+  (
+    err: Error,
+    _req: Request,
+    res: Response,
+    next: NextFunction
+  ) => {
+    if (err instanceof SyntaxError) {
+      return sendError(res, 400, "Request body must be valid JSON.");
+    }
+
+    console.error(err);
+    return next(err);
+  }
+);
+
+app.use((_req: Request, res: Response) => {
+  sendError(res, 404, "Route not found.");
+});
+
+ensureDatabaseSchema()
+  .then(seedDatabase)
+  .then(() => {
+    app.listen(port, "0.0.0.0", () => {
+      console.log(`SkipQ backend running on http://localhost:${port}`);
+    });
+  })
+  .catch((error) => {
+    console.error("Failed to start SkipQ backend", error);
+    process.exit(1);
+  });
