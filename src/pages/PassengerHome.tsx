@@ -7,7 +7,12 @@ import { TicketModal } from '../components/TicketModal';
 
 const PAYSTACK_PUBLIC_KEY = 'pk_test_REPLACE_WITH_YOUR_KEY';
 
-export function PassengerHome({ session }: { session: AuthSession }) {
+type PassengerHomeProps = {
+  session: AuthSession;
+  mode?: 'home' | 'bookings';
+};
+
+export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
   const [busState, setBusState] = useState<any>(null);
   const [bookings, setBookings] = useState<any[]>([]);
   const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
@@ -24,30 +29,11 @@ export function PassengerHome({ session }: { session: AuthSession }) {
   const [smsNotification, setSmsNotification] = useState<string | null>(null);
   const [activeCityFilter, setActiveCityFilter] = useState<string>('All');
   const [journeySearch, setJourneySearch] = useState<string>('');
-
-  const handleJoinStandby = async () => {
-    setError('');
-    try {
-      const res = await requestJson<any>('/my/standby', {
-        method: 'POST',
-        body: JSON.stringify({
-          journeyId: selectedJourney?.id,
-          busId: busState?.activeBus?.id,
-        }),
-      });
-      setSuccess(res.message || 'Joined standby queue successfully!');
-      setSmsNotification(`📱 SMS Notification sent to ${session?.phone}: "You're now on the SkipQ Standby Queue for ${busState?.activeBus?.name || 'this trip'}. Station agent will notify you when a seat opens!"`);
-      setTimeout(() => setSmsNotification(null), 10000);
-      fetchData();
-    } catch (err: any) {
-      setError(err.message || 'Failed to join standby queue');
-    }
-  };
+  const [bookingFilterTab, setBookingFilterTab] = useState<'current' | 'past'>('current');
   const [journeysLoading, setJourneysLoading] = useState(true);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    fetchData();
     fetchData();
     intervalRef.current = setInterval(fetchData, 15000);
     return () => {
@@ -151,7 +137,7 @@ export function PassengerHome({ session }: { session: AuthSession }) {
           busName: busState?.activeBus?.name,
           journeyRoute: selectedJourney ? `${selectedJourney.origin} → ${selectedJourney.destination}` : 'Koforidua → Accra',
         });
-        setSmsNotification(`📱 SMS Alert sent to ${session?.phone}: "Your SkipQ Ticket #${shortRef} for Seat #${newBooking.seatNumber || 'TBA'} is confirmed! Tap ' Pass' to view your QR boarding pass."`);
+        setSmsNotification(`📱 SMS Alert sent to ${session?.phone}: "Your SkipQ Ticket #${shortRef} for Seat #${newBooking.seatNumber || 'TBA'} is confirmed! Tap '🎫 Pass' in My Bookings to view your QR pass."`);
         setTimeout(() => setSmsNotification(null), 12000);
       }
     } catch (err: any) {
@@ -197,7 +183,7 @@ export function PassengerHome({ session }: { session: AuthSession }) {
     setTicketModalOpen(false);
   };
 
-  if (loading) return <div style={{ padding: 48, textAlign: 'center' }}>Loading dashboard...</div>;
+  if (loading) return <div style={{ padding: 48, textAlign: 'center' }}>Loading portal data...</div>;
 
   const formatTime = (dt: string) => new Date(dt).toLocaleTimeString('en-GH', { hour: '2-digit', minute: '2-digit' });
   const formatDuration = (dep: string, arr: string | null) => {
@@ -206,6 +192,7 @@ export function PassengerHome({ session }: { session: AuthSession }) {
     if (mins < 60) return `~${mins}m`;
     return `~${Math.floor(mins / 60)}h ${mins % 60}m`;
   };
+
   const filteredJourneys = journeys.filter(j => {
     const matchesSearch = !journeySearch ||
       j.origin.toLowerCase().includes(journeySearch.toLowerCase()) ||
@@ -220,6 +207,10 @@ export function PassengerHome({ session }: { session: AuthSession }) {
     ? ((busState.activeBus.totalSeats - busState.activeBus.seatsLeft) / busState.activeBus.totalSeats) * 100
     : 0;
 
+  // Split bookings into current/upcoming vs past/previous
+  const currentBookings = bookings.filter(b => b.status === 'confirmed' || b.status === 'boarded');
+  const pastBookings = bookings.filter(b => b.status !== 'confirmed' && b.status !== 'boarded');
+
   return (
     <div className="fade-in">
       {smsNotification && (
@@ -231,451 +222,495 @@ export function PassengerHome({ session }: { session: AuthSession }) {
         </div>
       )}
 
-      {!selectedJourney ? (
+      {error && <div className="alert alert-danger mb-16">⚠️ {error}</div>}
+      {success && <div className="alert alert-success mb-16">✅ {success}</div>}
+
+      {/* ========================================================= */}
+      {/* MODE 1: BOOKINGS TAB PAGE (/bookings)                      */}
+      {/* ========================================================= */}
+      {mode === 'bookings' ? (
         <div>
-          <div className="page-header mb-24">
-            <div className="page-eyebrow">Travel Today</div>
-            <h1>Where are you going?</h1>
-            <p className="text-secondary">Select your journey to see available buses and book a seat.</p>
-          </div>
-
-          {/* City Destination Quick Filter Pills */}
-          <div className="flex gap-8 mb-16" style={{ flexWrap: 'wrap' }}>
-            {['All', 'Accra', 'Kumasi', 'Koforidua', 'Takoradi', 'Ho', 'Cape Coast'].map(city => (
-              <button
-                key={city}
-                className={`badge ${activeCityFilter === city ? 'badge-warning' : 'badge-neutral'}`}
-                style={{ cursor: 'pointer', padding: '6px 14px', fontSize: 13 }}
-                onClick={() => setActiveCityFilter(city)}
-              >
-                {city === 'All' ? '🌐 All Cities' : `📍 ${city}`}
-              </button>
-            ))}
-          </div>
-
-          {/* Search */}
-          <div className="form-group mb-20">
-            <input
-              className="form-input"
-              placeholder="🔍 Search destination or origin..."
-              value={journeySearch}
-              onChange={e => setJourneySearch(e.target.value)}
-            />
-          </div>
-
-          {/* Journey list */}
-          {journeysLoading ? (
-            <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>Loading available trips...</div>
-          ) : filteredJourneys.length === 0 ? (
-            <div className="glass-card">
-              <div className="empty-state">
-                <div className="empty-icon">🗺️</div>
-                <h3>No Trips Available</h3>
-                <p className="text-sm text-muted">
-                  {journeySearch ? 'No journeys match your search.' : 'No trips have been scheduled for today yet. Check back soon.'}
-                </p>
-                {journeySearch && (
-                  <button className="btn btn-ghost mt-16" onClick={() => setJourneySearch('')}>Clear search</button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-16">
-              {filteredJourneys.map(j => {
-                const duration = formatDuration(j.departureTime, j.estimatedArrival);
-                const journeyFare = j.fare ?? globalFare;
-                return (
-                  <div
-                    key={j.id}
-                    className="glass-card"
-                    style={{ cursor: 'pointer', transition: 'all 0.2s' }}
-                    onClick={() => { setSelectedJourney(j); setFare(journeyFare); }}
-                  >
-                    {/* Route header */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-                      <div style={{ flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-                          <span style={{ fontWeight: 800, fontSize: 17 }}>{j.origin}</span>
-                          <span style={{ color: 'var(--accent)', fontSize: 18, fontWeight: 900 }}>→</span>
-                          <span style={{ fontWeight: 800, fontSize: 17 }}>{j.destination}</span>
-                        </div>
-                        <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                          🕐 {formatTime(j.departureTime)}
-                          {duration && <span> · ⏱ {duration}</span>}
-                          {j.estimatedArrival && <span> · Arrives ~{formatTime(j.estimatedArrival)}</span>}
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 12 }}>
-                        <div style={{ fontWeight: 900, fontSize: 20, color: 'var(--accent)' }}>GHS {journeyFare}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>per seat</div>
-                      </div>
-                    </div>
-
-                    {/* Stats row */}
-                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: j.notes ? 14 : 0 }}>
-                      <span style={{ fontSize: 12, padding: '4px 10px', background: 'var(--bg-tertiary)', borderRadius: 20, color: 'var(--text-secondary)' }}>
-                        👥 {j.bookedCount ?? 0} booked
-                      </span>
-                      <span style={{
-                        fontSize: 12, padding: '4px 10px', borderRadius: 20, fontWeight: 700,
-                        background: j.status === 'active' ? 'rgba(74,222,128,0.15)' : 'var(--accent-soft)',
-                        color: j.status === 'active' ? '#4ade80' : 'var(--accent)'
-                      }}>
-                        {j.status === 'active' ? '● Active' : '○ Scheduled'}
-                      </span>
-                    </div>
-
-                    {/* Notes */}
-                    {j.notes && (
-                      <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 10, fontStyle: 'italic' }}>
-                        📌 {j.notes}
-                      </div>
-                    )}
-
-                    {/* Select CTA */}
-                    <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'flex-end' }}>
-                      <span style={{ color: 'var(--accent)', fontWeight: 700, fontSize: 14 }}>Select this trip →</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div>
-          {/* Selected journey banner */}
-          <div className="glass-card mb-20" style={{ padding: '12px 18px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Selected Trip</div>
-                <div style={{ fontWeight: 800, fontSize: 16, marginTop: 2 }}>
-                  {selectedJourney.origin} → {selectedJourney.destination}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  🕐 {formatTime(selectedJourney.departureTime)}
-                </div>
-              </div>
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => setSelectedJourney(null)}
-              >
-                ← Change
-              </button>
-            </div>
-          </div>
-
           <div className="page-header flex justify-between items-center mb-24">
             <div>
-              <div className="page-eyebrow">Passenger Portal</div>
-              <h1>Hello, {session?.name || session?.phone || 'Passenger'}</h1>
-              <p className="text-secondary">Koforidua → Accra Route</p>
+              <div className="page-eyebrow">My Tickets & Travel Ledger</div>
+              <h1>🎫 My Bookings</h1>
+              <p className="text-secondary">View active QR boarding passes, manage reservations, and access trip history.</p>
             </div>
             <button className="btn btn-secondary" onClick={() => setTicketModalOpen(true)}>💬 Support</button>
           </div>
 
-          {error && <div className="alert alert-danger mb-16">⚠️ {error}</div>}
-          {success && <div className="alert alert-success mb-16">✅ {success}</div>}
-
-          <div className="dashboard-grid mb-24">
-            {/* Left: Bus + Seat Map */}
-            <div className="glass-card">
-              <div className="glass-card-header">
-                <h2>🚐 Current Bus</h2>
-                <button className="btn btn-ghost btn-sm" onClick={fetchData}>↻ Refresh</button>
-              </div>
-              {busState?.activeBus ? (
-                <>
-                  <div className="flex justify-between items-center mb-8">
-                    <span style={{ fontWeight: 700, fontSize: 16 }}>{busState.activeBus.name}</span>
-                    <span className="badge badge-info">{busState.activeBus.seatsLeft} seats left</span>
-                  </div>
-                  <p className="text-sm text-muted mb-16">Driver: {busState.activeBus.driver || 'TBA'}</p>
-
-                  <div className="progress-bar mb-8">
-                    <div className="progress-fill" style={{ width: `${fillPercentage}%` }} />
-                  </div>
-                  <p className="text-sm text-muted mb-20">
-                    {busState.activeBus.totalSeats - busState.activeBus.seatsLeft} / {busState.activeBus.totalSeats} seats booked
-                  </p>
-
-                  <SeatMap
-                    totalSeats={busState.activeBus.totalSeats}
-                    bookedCount={busState.activeBus.totalSeats - busState.activeBus.seatsLeft}
-                    selectedSeat={selectedSeat}
-                    onSelectSeat={setSelectedSeat}
-                  />
-
-                  <div className="mt-20" style={{ background: 'var(--accent-soft)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 12, padding: '12px 16px', marginBottom: 16 }}>
-                    <div className="flex justify-between items-center">
-                      <span className="text-sm">Fare per seat</span>
-                      <span style={{ fontWeight: 800, fontSize: 18, color: 'var(--accent)' }}>GHS {fare}</span>
-                    </div>
-                    <p className="text-sm text-muted mt-8" style={{ marginTop: 4 }}>Secure payment powered by Paystack</p>
-                  </div>
-
-                  <button
-                    className="btn btn-primary w-full"
-                    onClick={openPaystack}
-                    disabled={paymentLoading || !selectedSeat || busState.activeBus.seatsLeft === 0}
-                  >
-                    {paymentLoading
-                      ? '⏳ Processing...'
-                      : busState.activeBus.seatsLeft === 0
-                        ? 'Sold Out'
-                        : !selectedSeat
-                          ? '👆 Please Select a Seat Above'
-                          : `💳 Pay GHS ${fare} & Book Seat #${selectedSeat}`}
-                  </button>
-
-                  <button
-                    className="btn btn-secondary w-full mt-8"
-                    onClick={() => {
-                      if (!selectedSeat) {
-                        setError('Please select a seat on the seat map first.');
-                        return;
-                      }
-                      setPaymentLoading(true);
-                      handleBookWithRef('DEMO_DEV_BYPASS');
-                    }}
-                    disabled={paymentLoading || !selectedSeat || busState.activeBus.seatsLeft === 0}
-                    style={{ fontSize: 13, padding: '10px 0' }}
-                  >
-                    {!selectedSeat
-                      ? 'Select Seat to Fast Book'
-                      : `⚡ Dev Mode: Fast Book Seat #${selectedSeat} (Skip Paystack)`}
-                  </button>
-
-                  <button
-                    className="btn btn-ghost w-full mt-8"
-                    onClick={handleJoinStandby}
-                    style={{ fontSize: 13, border: '1px dashed var(--accent)', color: 'var(--accent)' }}
-                  >
-                    🤝 Join Standby Queue for Next Available Bus
-                  </button>
-                </>
-              ) : (
-                <div className="empty-state">
-                  <div className="empty-icon">🚐</div>
-                  <h3>No Active Bus</h3>
-                  <p className="text-sm text-muted">No bus is currently available. Please check back soon.</p>
-                </div>
-              )}
-            </div>
-
-            {/* Right: Info panels */}
-            <div className="flex flex-col gap-20">
-              <div className="glass-card">
-                <h3 style={{ marginBottom: 12 }}>📢 Station Update</h3>
-                {busState?.agentNote ? (
-                  <p className="text-sm">{busState.agentNote}</p>
-                ) : (
-                  <p className="text-sm text-muted">No updates at this time.</p>
-                )}
-              </div>
-
-              <div className="glass-card">
-                <h3 style={{ marginBottom: 12 }}>🕐 Up Next</h3>
-                {busState?.queuedBuses?.length > 0 ? (
-                  <ul className="flex flex-col gap-8">
-                    {busState.queuedBuses.map((bus: any, i: number) => (
-                      <li key={i} className="flex justify-between text-sm">
-                        <span>{bus.name}</span>
-                        <span className="badge badge-neutral">Queued</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted">No queued buses.</p>
-                )}
-              </div>
-            </div>
+          {/* Sub-tab Navigation */}
+          <div className="tab-bar mb-24">
+            <button
+              className={`tab ${bookingFilterTab === 'current' ? 'active' : ''}`}
+              onClick={() => setBookingFilterTab('current')}
+            >
+              🟢 Current & Upcoming ({currentBookings.length})
+            </button>
+            <button
+              className={`tab ${bookingFilterTab === 'past' ? 'active' : ''}`}
+              onClick={() => setBookingFilterTab('past')}
+            >
+              📜 Past & Previous History ({pastBookings.length})
+            </button>
           </div>
 
-          {/* My Bookings */}
-          <div className="glass-card">
-            <div className="glass-card-header">
-              <h2>🎫 My Bookings</h2>
-              <span className="badge badge-neutral">{bookings.length} total</span>
-            </div>
-            {bookings.length > 0 ? (
-              <div className="flex flex-col gap-12">
-                {bookings.map((b: any) => {
-                  const isMissed = b.status === 'missed_bus';
-                  const isCancelled = b.status === 'cancelled';
-                  return (
-                    <div key={b.id} className="passenger-row flex justify-between items-center" style={{ padding: '14px 18px', borderLeft: isMissed ? '4px solid #ef4444' : undefined }}>
+          {/* Current Bookings */}
+          {bookingFilterTab === 'current' && (
+            <div className="glass-card">
+              <div className="glass-card-header">
+                <h2>🟢 Active & Confirmed Passes</h2>
+                <span className="badge badge-success">{currentBookings.length} Active</span>
+              </div>
+
+              {currentBookings.length > 0 ? (
+                <div className="flex flex-col gap-12">
+                  {currentBookings.map((b: any) => (
+                    <div key={b.id} className="passenger-row flex justify-between items-center" style={{ padding: '16px 20px' }}>
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span className="font-bold block" style={{ fontSize: 16 }}>Seat #{b.seatNumber || 'TBA'}</span>
-                          {isMissed && <span className="badge badge-danger">⚠️ MISSED TRIP</span>}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span className="font-bold block" style={{ fontSize: 18, color: 'var(--accent)' }}>SEAT #{b.seatNumber || 'TBA'}</span>
+                          <span className="badge badge-success">{b.status.toUpperCase()}</span>
                         </div>
-                        <span className="text-sm text-muted">
-                          Booked: {new Date(b.createdAt).toLocaleString('en-GH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                        {b.notes && <div style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic', marginTop: 2 }}>{b.notes}</div>}
+                        <div className="text-sm text-secondary" style={{ marginTop: 4 }}>
+                          📅 Booked: {new Date(b.createdAt).toLocaleString('en-GH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                          Ref: #{b.id.slice(-8).toUpperCase()} · Bus #{b.busId}
+                        </div>
                       </div>
 
                       <div className="flex gap-8 items-center">
-                        <span className={`badge ${b.status === 'confirmed' ? 'badge-success' : b.status === 'boarded' ? 'badge-info' : b.status === 'missed_bus' ? 'badge-danger' : 'badge-warning'}`}>
-                          {b.status}
-                        </span>
-                        <span className={`badge ${b.paymentStatus === 'paid' ? 'badge-success' : b.paymentStatus === 'rebooked_free' ? 'badge-info' : 'badge-warning'}`}>
-                          {b.paymentStatus}
-                        </span>
-
-                        {/* Printable Ticket Action */}
                         <button
-                          className="btn btn-ghost btn-sm"
-                          title="View & Print Ticket"
+                          className="btn btn-primary btn-sm"
                           onClick={() => setConfirmedBooking({ ...b, busName: `Bus #${b.busId}` })}
                         >
-                          🎫 Pass
+                          🎫 QR Pass
                         </button>
-
-                        {/* Missed Bus Free Rebook Action */}
-                        {isMissed && (
-                          <button
-                            className="btn btn-primary btn-sm"
-                            onClick={() => {
-                              setRebookModalBooking(b);
-                              if (journeys.length > 0) setRebookJourneyId(journeys[0].id);
-                            }}
-                          >
-                            🔄 Rebook Free
-                          </button>
-                        )}
-
-                        {/* Cancellation Action */}
-                        {!isCancelled && b.status !== 'boarded' && (
-                          <button
-                            className="btn-cancel-sm"
-                            onClick={() => setCancelModalBooking(b)}
-                          >
-                            Cancel
-                          </button>
-                        )}
+                        <button
+                          className="btn-cancel-sm"
+                          onClick={() => setCancelModalBooking(b)}
+                        >
+                          Cancel
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state" style={{ padding: '40px 20px' }}>
+                  <div className="empty-icon">🎫</div>
+                  <h3>No Active Bookings</h3>
+                  <p className="text-sm text-muted">You do not have any active bus reservations. Select a trip on the Home page to book a seat.</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Past Bookings */}
+          {bookingFilterTab === 'past' && (
+            <div className="glass-card">
+              <div className="glass-card-header">
+                <h2>📜 Travel History & Missed Trips</h2>
+                <span className="badge badge-neutral">{pastBookings.length} Records</span>
               </div>
-            ) : (
-              <div className="empty-state">
-                <div className="empty-icon">🎫</div>
-                <h3>No Bookings Yet</h3>
-                <p className="text-sm text-muted">Your bookings will appear here after you book a seat.</p>
+
+              {pastBookings.length > 0 ? (
+                <div className="flex flex-col gap-12">
+                  {pastBookings.map((b: any) => {
+                    const isMissed = b.status === 'missed_bus';
+                    const isCancelled = b.status === 'cancelled';
+                    return (
+                      <div key={b.id} className="passenger-row flex justify-between items-center" style={{ padding: '16px 20px', borderLeft: isMissed ? '4px solid #ef4444' : undefined }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="font-bold block" style={{ fontSize: 16 }}>Seat #{b.seatNumber || 'TBA'}</span>
+                            {isMissed && <span className="badge badge-danger">⚠️ MISSED TRIP</span>}
+                            {isCancelled && <span className="badge badge-warning">CANCELLED</span>}
+                            {b.status === 'completed' && <span className="badge badge-info">COMPLETED</span>}
+                          </div>
+                          <span className="text-sm text-muted">
+                            Date: {new Date(b.createdAt).toLocaleString('en-GH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                          {b.notes && <div style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic', marginTop: 2 }}>{b.notes}</div>}
+                        </div>
+
+                        <div className="flex gap-8 items-center">
+                          {isMissed && (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                setRebookModalBooking(b);
+                                if (journeys.length > 0) setRebookJourneyId(journeys[0].id);
+                              }}
+                            >
+                              🔄 Rebook Free
+                            </button>
+                          )}
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setConfirmedBooking({ ...b, busName: `Bus #${b.busId}` })}
+                          >
+                            📄 View Details
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="empty-state" style={{ padding: '40px 20px' }}>
+                  <div className="empty-icon">📜</div>
+                  <h3>No Past History</h3>
+                  <p className="text-sm text-muted">Your past completed, missed, or cancelled trips will appear here.</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+
+        /* ========================================================= */
+        /* MODE 2: HOME PAGE (/): BOOK A SEAT & TRIP SELECTION       */
+        /* ========================================================= */
+        <div>
+          {!selectedJourney ? (
+            <div>
+              <div className="page-header mb-24 flex justify-between items-center">
+                <div>
+                  <div className="page-eyebrow">Travel Today</div>
+                  <h1>Where are you going?</h1>
+                  <p className="text-secondary">Select your journey to view available buses and book a seat.</p>
+                </div>
+                <button className="btn btn-secondary" onClick={() => setTicketModalOpen(true)}>💬 Support</button>
               </div>
-            )}
-          </div>
 
-          {/* Cancellation Policy Modal */}
-          {cancelModalBooking && (() => {
-            const hoursElapsed = (Date.now() - new Date(cancelModalBooking.createdAt).getTime()) / (1000 * 60 * 60);
-            const isOver4Hours = hoursElapsed > 4;
-            const penaltyAmount = isOver4Hours ? 17.50 : 0;
-            const refundAmount = 70.00 - penaltyAmount;
+              {/* City Destination Quick Filter Pills */}
+              <div className="flex gap-8 mb-16" style={{ flexWrap: 'wrap' }}>
+                {['All', 'Accra', 'Kumasi', 'Koforidua', 'Takoradi', 'Ho', 'Cape Coast'].map(city => (
+                  <button
+                    key={city}
+                    className={`badge ${activeCityFilter === city ? 'badge-warning' : 'badge-neutral'}`}
+                    style={{ cursor: 'pointer', padding: '6px 14px', fontSize: 13 }}
+                    onClick={() => setActiveCityFilter(city)}
+                  >
+                    {city === 'All' ? '🌐 All Cities' : `📍 ${city}`}
+                  </button>
+                ))}
+              </div>
 
-            return (
-              <div className="modal-overlay" onClick={() => setCancelModalBooking(null)}>
-                <div className="modal" style={{ maxWidth: 440 }} onClick={e => e.stopPropagation()}>
-                  <div className="modal-header">
-                    <h2>⚠️ Cancel Booking</h2>
-                    <button className="modal-close" onClick={() => setCancelModalBooking(null)}>✕</button>
+              {/* Search */}
+              <div className="form-group mb-20">
+                <input
+                  className="form-input"
+                  placeholder="🔍 Search destination or origin..."
+                  value={journeySearch}
+                  onChange={e => setJourneySearch(e.target.value)}
+                />
+              </div>
+
+              {/* Journey list */}
+              {journeysLoading ? (
+                <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>Loading available trips...</div>
+              ) : filteredJourneys.length === 0 ? (
+                <div className="glass-card">
+                  <div className="empty-state">
+                    <div className="empty-icon">🗺️</div>
+                    <h3>No Trips Available</h3>
+                    <p className="text-sm text-muted">
+                      {journeySearch ? 'No journeys match your search.' : 'No trips have been scheduled for today yet. Check back soon.'}
+                    </p>
+                    {journeySearch && (
+                      <button className="btn btn-ghost mt-16" onClick={() => setJourneySearch('')}>Clear search</button>
+                    )}
                   </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-16">
+                  {filteredJourneys.map(j => {
+                    const duration = formatDuration(j.departureTime, j.estimatedArrival);
+                    const journeyFare = j.fare ?? globalFare;
+                    return (
+                      <div
+                        key={j.id}
+                        className="glass-card"
+                        style={{ cursor: 'pointer', transition: 'all 0.2s' }}
+                        onClick={() => { setSelectedJourney(j); setFare(journeyFare); }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+                          <div style={{ flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                              <span style={{ fontWeight: 800, fontSize: 17 }}>{j.origin}</span>
+                              <span style={{ color: 'var(--accent)', fontSize: 18, fontWeight: 900 }}>→</span>
+                              <span style={{ fontWeight: 800, fontSize: 17 }}>{j.destination}</span>
+                            </div>
+                            <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                              🕐 {formatTime(j.departureTime)}
+                              {duration && <span> · ⏱ {duration}</span>}
+                              {j.estimatedArrival && <span> · Arrives ~{formatTime(j.estimatedArrival)}</span>}
+                            </div>
+                          </div>
+                          <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 12 }}>
+                            <div style={{ fontWeight: 900, fontSize: 20, color: 'var(--accent)' }}>GHS {journeyFare}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>per seat</div>
+                          </div>
+                        </div>
 
-                  <p className="text-sm text-muted mb-16">
-                    Review your refund calculation below based on SkipQ cancellation policy.
-                  </p>
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: j.notes ? 14 : 0 }}>
+                          <span style={{ fontSize: 12, padding: '4px 10px', background: 'var(--bg-tertiary)', borderRadius: 20, color: 'var(--text-secondary)' }}>
+                            👥 {j.bookedCount ?? 0} booked
+                          </span>
+                          <span style={{
+                            fontSize: 12, padding: '4px 10px', borderRadius: 20, fontWeight: 700,
+                            background: j.status === 'active' ? 'rgba(74,222,128,0.15)' : 'var(--accent-soft)',
+                            color: j.status === 'active' ? '#4ade80' : 'var(--accent)'
+                          }}>
+                            {j.status === 'active' ? '● Active' : '○ Scheduled'}
+                          </span>
+                        </div>
 
-                  <div style={{ background: 'var(--bg-tertiary)', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
-                    <div className="flex justify-between text-sm">
-                      <span>Booking Ref:</span>
-                      <strong style={{ fontFamily: 'monospace' }}>#{cancelModalBooking.id.slice(-8).toUpperCase()}</strong>
+                        {j.notes && (
+                          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 10, fontStyle: 'italic' }}>
+                            📌 {j.notes}
+                          </div>
+                        )}
+
+                        <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'flex-end' }}>
+                          <span style={{ color: 'var(--accent)', fontWeight: 700, fontSize: 14 }}>Select this trip →</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              {/* Selected journey banner */}
+              <div className="glass-card mb-20" style={{ padding: '12px 18px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Selected Trip</div>
+                    <div style={{ fontWeight: 800, fontSize: 16, marginTop: 2 }}>
+                      {selectedJourney.origin} → {selectedJourney.destination}
                     </div>
-                    <div className="flex justify-between text-sm">
-                      <span>Time Elapsed since Confirmation:</span>
-                      <strong>{hoursElapsed.toFixed(1)} hours</strong>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span>Original Fare Paid:</span>
-                      <strong>GHS 70.00</strong>
-                    </div>
-                    <div className="flex justify-between text-sm" style={{ color: isOver4Hours ? 'var(--danger)' : '#4ade80' }}>
-                      <span>Cancellation Fee ({isOver4Hours ? '25% Penalty' : 'Within 4h Grace Period'}):</span>
-                      <strong>{isOver4Hours ? `- GHS ${penaltyAmount.toFixed(2)}` : 'GHS 0.00 (Full Refund)'}</strong>
-                    </div>
-                    <div className="flex justify-between text-sm" style={{ borderTop: '1px solid var(--border-glass)', paddingTop: 10, fontWeight: 800, fontSize: 16 }}>
-                      <span>Net Refund Amount:</span>
-                      <span style={{ color: 'var(--accent)' }}>GHS {refundAmount.toFixed(2)}</span>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      🕐 {formatTime(selectedJourney.departureTime)}
                     </div>
                   </div>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setSelectedJourney(null)}
+                  >
+                    ← Change
+                  </button>
+                </div>
+              </div>
 
-                  {isOver4Hours && (
-                    <div className="alert alert-warning mb-16" style={{ fontSize: 12 }}>
-                      ℹ️ This booking was confirmed over 4 hours ago. According to transit policy, a 25% penalty deduction applies.
+              <div className="page-header flex justify-between items-center mb-24">
+                <div>
+                  <div className="page-eyebrow">Passenger Portal</div>
+                  <h1>Hello, {session?.name || session?.phone || 'Passenger'}</h1>
+                  <p className="text-secondary">{selectedJourney.origin} → {selectedJourney.destination} Route</p>
+                </div>
+                <button className="btn btn-secondary" onClick={() => setTicketModalOpen(true)}>💬 Support</button>
+              </div>
+
+              <div className="dashboard-grid mb-24">
+                {/* Left: Bus + Seat Map */}
+                <div className="glass-card">
+                  <div className="glass-card-header">
+                    <h2>🚐 Active Bus</h2>
+                    <button className="btn btn-ghost btn-sm" onClick={fetchData}>↻ Refresh</button>
+                  </div>
+                  {busState?.activeBus ? (
+                    <>
+                      <div className="flex justify-between items-center mb-8">
+                        <span style={{ fontWeight: 700, fontSize: 16 }}>{busState.activeBus.name}</span>
+                        <span className="badge badge-info">{busState.activeBus.seatsLeft} seats left</span>
+                      </div>
+                      <p className="text-sm text-muted mb-16">Driver: {busState.activeBus.driver || 'TBA'}</p>
+
+                      <div className="progress-bar mb-8">
+                        <div className="progress-fill" style={{ width: `${fillPercentage}%` }} />
+                      </div>
+                      <p className="text-sm text-muted mb-20">
+                        {busState.activeBus.totalSeats - busState.activeBus.seatsLeft} / {busState.activeBus.totalSeats} seats booked
+                      </p>
+
+                      <SeatMap
+                        totalSeats={busState.activeBus.totalSeats}
+                        bookedCount={busState.activeBus.totalSeats - busState.activeBus.seatsLeft}
+                        selectedSeat={selectedSeat}
+                        onSelectSeat={setSelectedSeat}
+                      />
+
+                      <div className="mt-20" style={{ background: 'var(--accent-soft)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 12, padding: '12px 16px', marginBottom: 16 }}>
+                        <div className="flex justify-between items-center">
+                          <span className="text-sm">Fare per seat</span>
+                          <span style={{ fontWeight: 800, fontSize: 18, color: 'var(--accent)' }}>GHS {fare}</span>
+                        </div>
+                        <p className="text-sm text-muted mt-8" style={{ marginTop: 4 }}>Secure payment powered by Paystack</p>
+                      </div>
+
+                      <button
+                        className="btn btn-primary w-full"
+                        onClick={openPaystack}
+                        disabled={paymentLoading || !selectedSeat || busState.activeBus.seatsLeft === 0}
+                      >
+                        {paymentLoading
+                          ? '⏳ Processing...'
+                          : busState.activeBus.seatsLeft === 0
+                            ? 'Sold Out'
+                            : !selectedSeat
+                              ? '👆 Please Select a Seat Above'
+                              : `💳 Pay GHS ${fare} & Book Seat #${selectedSeat}`}
+                      </button>
+
+                      <button
+                        className="btn btn-secondary w-full mt-8"
+                        onClick={() => {
+                          if (!selectedSeat) {
+                            setError('Please select a seat on the seat map first.');
+                            return;
+                          }
+                          setPaymentLoading(true);
+                          handleBookWithRef('DEMO_DEV_BYPASS');
+                        }}
+                        disabled={paymentLoading || !selectedSeat || busState.activeBus.seatsLeft === 0}
+                        style={{ fontSize: 13, padding: '10px 0' }}
+                      >
+                        {!selectedSeat
+                          ? 'Select Seat to Fast Book'
+                          : `⚡ Dev Mode: Fast Book Seat #${selectedSeat} (Skip Paystack)`}
+                      </button>
+                    </>
+                  ) : (
+                    <div className="empty-state">
+                      <div className="empty-icon">🚐</div>
+                      <h3>No Active Bus</h3>
+                      <p className="text-sm text-muted">No bus is currently available for this trip. Please check back soon.</p>
                     </div>
                   )}
+                </div>
 
-                  <div className="modal-actions">
-                    <button className="btn btn-ghost" onClick={() => setCancelModalBooking(null)}>Keep Booking</button>
-                    <button className="btn btn-danger" onClick={confirmCancel}>Confirm Cancellation</button>
+                {/* Right: Station Info */}
+                <div className="flex flex-col gap-20">
+                  <div className="glass-card">
+                    <h3 style={{ marginBottom: 12 }}>📢 Station Notice</h3>
+                    {busState?.agentNote ? (
+                      <p className="text-sm">{busState.agentNote}</p>
+                    ) : (
+                      <p className="text-sm text-muted">No updates at this time. Please proceed to board when your seat is assigned.</p>
+                    )}
                   </div>
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Missed Bus Free Rebook Modal */}
-          {rebookModalBooking && (
-            <div className="modal-overlay" onClick={() => setRebookModalBooking(null)}>
-              <div className="modal" style={{ maxWidth: 440 }} onClick={e => e.stopPropagation()}>
-                <div className="modal-header">
-                  <h2>🔄 Free Rebook (Missed Trip)</h2>
-                  <button className="modal-close" onClick={() => setRebookModalBooking(null)}>✕</button>
-                </div>
-
-                <p className="text-sm text-muted mb-16">
-                  You missed your previous bus trip. Select an available trip today to transfer your booking for <strong>GHS 0 (Free)</strong>!
-                </p>
-
-                <div className="form-group mb-20">
-                  <label className="form-label">Select Destination / Trip for Today *</label>
-                  <select
-                    className="form-select"
-                    value={rebookJourneyId}
-                    onChange={e => setRebookJourneyId(e.target.value)}
-                  >
-                    {journeys.map(j => (
-                      <option key={j.id} value={j.id}>
-                        {j.origin} → {j.destination} ({new Date(j.departureTime).toLocaleTimeString('en-GH', { hour: '2-digit', minute: '2-digit' })})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="modal-actions">
-                  <button className="btn btn-ghost" onClick={() => setRebookModalBooking(null)}>Cancel</button>
-                  <button className="btn btn-primary" onClick={handleRebook} disabled={!rebookJourneyId}>
-                    ⚡ Complete Free Rebook (GHS 0)
-                  </button>
                 </div>
               </div>
             </div>
           )}
-
-          <TicketModal
-            isOpen={ticketModalOpen}
-            onClose={() => setTicketModalOpen(false)}
-            onSubmit={handleSubmitTicket}
-          />
-
-          <BookingTicket
-            booking={confirmedBooking}
-            onClose={() => setConfirmedBooking(null)}
-          />
         </div>
       )}
+
+      {/* Cancellation Policy Modal */}
+      {cancelModalBooking && (() => {
+        const hoursElapsed = (Date.now() - new Date(cancelModalBooking.createdAt).getTime()) / (1000 * 60 * 60);
+        const isOver4Hours = hoursElapsed > 4;
+        const penaltyAmount = isOver4Hours ? 17.50 : 0;
+        const refundAmount = 70.00 - penaltyAmount;
+
+        return (
+          <div className="modal-overlay" onClick={() => setCancelModalBooking(null)}>
+            <div className="modal" style={{ maxWidth: 440 }} onClick={e => e.stopPropagation()}>
+              <div className="modal-header">
+                <h2>⚠️ Cancel Booking</h2>
+                <button className="modal-close" onClick={() => setCancelModalBooking(null)}>✕</button>
+              </div>
+
+              <p className="text-sm text-muted mb-16">
+                Review your refund calculation below based on SkipQ cancellation policy.
+              </p>
+
+              <div style={{ background: 'var(--bg-tertiary)', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
+                <div className="flex justify-between text-sm">
+                  <span>Booking Ref:</span>
+                  <strong style={{ fontFamily: 'monospace' }}>#{cancelModalBooking.id.slice(-8).toUpperCase()}</strong>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span>Time Elapsed since Confirmation:</span>
+                  <strong>{hoursElapsed.toFixed(1)} hours</strong>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span>Original Fare Paid:</span>
+                  <strong>GHS 70.00</strong>
+                </div>
+                <div className="flex justify-between text-sm" style={{ color: isOver4Hours ? 'var(--danger)' : '#4ade80' }}>
+                  <span>Cancellation Fee ({isOver4Hours ? '25% Penalty' : 'Within 4h Grace Period'}):</span>
+                  <strong>{isOver4Hours ? `- GHS ${penaltyAmount.toFixed(2)}` : 'GHS 0.00 (Full Refund)'}</strong>
+                </div>
+                <div className="flex justify-between text-sm" style={{ borderTop: '1px solid var(--border-glass)', paddingTop: 10, fontWeight: 800, fontSize: 16 }}>
+                  <span>Net Refund Amount:</span>
+                  <strong style={{ color: 'var(--accent)' }}>GHS {refundAmount.toFixed(2)}</strong>
+                </div>
+              </div>
+
+              <div className="modal-actions">
+                <button className="btn btn-ghost" onClick={() => setCancelModalBooking(null)}>Keep Reservation</button>
+                <button className="btn btn-danger" onClick={confirmCancel}>Confirm Cancellation</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Free Rebook Modal for Missed Bus */}
+      {rebookModalBooking && (
+        <div className="modal-overlay" onClick={() => setRebookModalBooking(null)}>
+          <div className="modal" style={{ maxWidth: 440 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>🔄 Free Rebooking (Missed Bus)</h2>
+              <button className="modal-close" onClick={() => setRebookModalBooking(null)}>✕</button>
+            </div>
+
+            <p className="text-sm text-muted mb-16">
+              You missed your scheduled bus for Seat #{rebookModalBooking.seatNumber || 'TBA'}. Per SkipQ policy, you can transfer to another trip for free!
+            </p>
+
+            <div className="form-group mb-20">
+              <label className="form-label">Select New Journey / Trip *</label>
+              <select
+                className="form-select"
+                value={rebookJourneyId}
+                onChange={e => setRebookJourneyId(e.target.value)}
+              >
+                {journeys.map(j => (
+                  <option key={j.id} value={j.id}>
+                    {j.origin} → {j.destination} ({new Date(j.departureTime).toLocaleTimeString('en-GH', { hour: '2-digit', minute: '2-digit' })})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="modal-actions">
+              <button className="btn btn-ghost" onClick={() => setRebookModalBooking(null)}>Cancel</button>
+              <button className="btn btn-primary" onClick={handleRebook}>Confirm Free Rebook</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Support Ticket Modal */}
+      {ticketModalOpen && (
+        <TicketModal
+          onClose={() => setTicketModalOpen(false)}
+          onSubmit={handleSubmitTicket}
+        />
+      )}
+
+      {/* Printable Boarding Pass Ticket Modal */}
+      <BookingTicket
+        booking={confirmedBooking}
+        onClose={() => setConfirmedBooking(null)}
+      />
     </div>
   );
 }

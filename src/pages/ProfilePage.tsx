@@ -14,12 +14,17 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [bRes, tRes] = await Promise.all([
+        const [bRes, tRes, meRes] = await Promise.all([
           requestJson<any>('/my/bookings'),
-          requestJson<any>('/support/tickets')
+          requestJson<any>('/support/tickets'),
+          requestJson<any>('/auth/me').catch(() => ({ user: null })),
         ]);
         if (bRes.bookings) setBookingsCount(bRes.bookings.length);
         if (tRes.tickets) setTicketsCount(tRes.tickets.length);
+        if (meRes?.user?.name) {
+          setName(meRes.user.name);
+          saveSession({ ...session, name: meRes.user.name });
+        }
       } catch { /* silent */ }
     };
     fetchData();
@@ -36,7 +41,6 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
       });
       if (res.ok) {
         setSaveMsg('Name updated successfully!');
-        // Update stored session
         saveSession({ ...session, name: name.trim() });
       }
     } catch (err: any) {
@@ -46,7 +50,16 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
     }
   };
 
-  const initials = (name || session?.phone || 'U').slice(-2).toUpperCase();
+  const getInitials = (fullName: string, fallbackPhone: string) => {
+    if (fullName && fullName.trim()) {
+      const parts = fullName.trim().split(' ');
+      if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+      return parts[0].slice(0, 2).toUpperCase();
+    }
+    return (fallbackPhone || 'SQ').slice(-2).toUpperCase();
+  };
+
+  const initials = getInitials(name, session?.phone || '');
   const roleLabel =
     session?.role === 'super_admin' ? 'Super Admin' :
     session?.role === 'agent' ? 'Field Agent' : 'Passenger';
@@ -70,7 +83,8 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
         }}>
           {initials}
         </div>
-        <h2 style={{ marginBottom: 4 }}>{name || session?.phone}</h2>
+        <h2 style={{ marginBottom: 4 }}>{name || 'SkipQ Member'}</h2>
+        <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>📱 {session?.phone}</div>
         <span className="badge badge-info mb-16">{roleLabel}</span>
 
         <div className="w-full flex justify-around" style={{ borderTop: '1px solid var(--border-glass)', paddingTop: 16 }}>
@@ -87,20 +101,20 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
 
       {/* Edit Name */}
       <div className="glass-card mb-20">
-        <h3 style={{ marginBottom: 16 }}>✏️ Edit Display Name</h3>
+        <h3 style={{ marginBottom: 16 }}>✏️ Edit Full Name</h3>
         {saveMsg && <div className="alert alert-success mb-12">{saveMsg}</div>}
         {saveError && <div className="alert alert-danger mb-12">{saveError}</div>}
         <div className="form-group">
-          <label className="form-label">Display Name</label>
+          <label className="form-label">Full Name</label>
           <input
             className="form-input"
             value={name}
             onChange={e => setName(e.target.value)}
-            placeholder="Enter your name"
+            placeholder="Enter your full name"
           />
         </div>
         <button className="btn btn-primary" onClick={handleSaveName} disabled={saving || !name.trim()}>
-          {saving ? 'Saving...' : 'Save Name'}
+          {saving ? 'Saving...' : 'Save Full Name'}
         </button>
       </div>
 
@@ -109,8 +123,9 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
         <h3 style={{ marginBottom: 16 }}>📋 Account Details</h3>
         <div className="flex flex-col gap-12">
           {[
-            { label: 'Phone', value: session?.phone },
-            { label: 'Role', value: roleLabel },
+            { label: 'Full Name', value: name || 'Not set' },
+            { label: 'Phone Number', value: session?.phone },
+            { label: 'Account Role', value: roleLabel },
           ].map(({ label, value }) => (
             <div key={label} style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 12, borderBottom: '1px solid var(--border-glass)', fontSize: 14 }}>
               <span className="text-muted">{label}</span>

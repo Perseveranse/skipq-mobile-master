@@ -90,11 +90,13 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
         <div className="sidebar-footer">
           <div className="sidebar-user">
             <div className="sidebar-user-avatar">
-              {session.phone.slice(-2)}
+              {(session.name ? session.name.trim().slice(0, 2) : session.phone.slice(-2)).toUpperCase()}
             </div>
             <div className="sidebar-user-info">
-              <div className="sidebar-user-phone">{session.phone}</div>
-              <div className="sidebar-user-role">{roleLabel}</div>
+              <div className="sidebar-user-phone" style={{ fontWeight: 700, color: '#fff' }}>
+                {session.name || session.phone}
+              </div>
+              <div className="sidebar-user-role">{session.name ? `${session.phone} · ${roleLabel}` : roleLabel}</div>
             </div>
           </div>
         </div>

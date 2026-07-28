@@ -7,6 +7,7 @@ const OTP_VALIDITY_SECONDS = 600; // 10 minutes
 export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
   const [role, setRole] = useState('passenger');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -45,7 +46,7 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
     try {
       const res = await requestJson('/auth/send-otp', {
         method: 'POST',
-        body: JSON.stringify({ phone, role })
+        body: JSON.stringify({ phone, role, name: name.trim() })
       });
       if ((res as any).error) throw new Error((res as any).error);
       setStep(2);
@@ -64,7 +65,7 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
     try {
       const res = await requestJson('/auth/send-otp', {
         method: 'POST',
-        body: JSON.stringify({ phone, role })
+        body: JSON.stringify({ phone, role, name: name.trim() })
       });
       if ((res as any).error) throw new Error((res as any).error);
       startTimer();
@@ -80,9 +81,9 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
     setError('');
     setLoading(true);
     try {
-      const res = await requestJson<{ token: string; user?: { phone?: string; role?: string } }>('/auth/verify-otp', {
+      const res = await requestJson<{ token: string; user?: { phone?: string; role?: string; name?: string } }>('/auth/verify-otp', {
         method: 'POST',
-        body: JSON.stringify({ phone, code, role })
+        body: JSON.stringify({ phone, code, role, name: name.trim() })
       });
       if ((res as any).error) throw new Error((res as any).error);
       if (timerRef.current) clearInterval(timerRef.current);
@@ -90,6 +91,7 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
         token: res.token,
         phone: res.user?.phone || phone,
         role: (res.user?.role || role) as AuthSession['role'],
+        name: res.user?.name || name.trim() || undefined,
       };
       onAuth(session);
     } catch (err: any) {
@@ -116,7 +118,18 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
         {step === 1 ? (
           <form onSubmit={handleSendOtp}>
             <div className="form-group mb-16">
-              <label className="form-label">Phone Number</label>
+              <label className="form-label">Full Name *</label>
+              <input
+                type="text"
+                className="form-input w-full"
+                placeholder="e.g. Evelyn Avoxe"
+                value={name}
+                onChange={e => setName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="form-group mb-16">
+              <label className="form-label">Phone Number *</label>
               <input
                 type="tel"
                 className="form-input w-full"
@@ -138,7 +151,7 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
                 <option value="super_admin">🔧 Administrator</option>
               </select>
             </div>
-            <button type="submit" className="btn btn-primary w-full" disabled={loading || !phone.trim()}>
+            <button type="submit" className="btn btn-primary w-full" disabled={loading || !phone.trim() || !name.trim()}>
               {loading ? 'Sending...' : 'Send OTP →'}
             </button>
           </form>

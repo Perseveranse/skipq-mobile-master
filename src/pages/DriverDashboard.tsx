@@ -344,14 +344,11 @@ export function AgentDashboard({ session }: { session: AuthSession }) {
       {viewLevel === 'routes' && (
         <div>
           {/* Action Header */}
-          <div className="flex justify-between items-center mb-20">
-            <h2 style={{ fontSize: 18, fontWeight: 800 }}>Routes List</h2>
-            <button
-              className="btn btn-primary"
-              onClick={() => setShowNewRouteForm(!showNewRouteForm)}
-            >
-              {showNewRouteForm ? '✕ Close Form' : '＋ Add New Route'}
-            </button>
+          <div className="flex justify-between items-center mb-20" style={{ flexWrap: 'wrap', gap: 12 }}>
+            <h2 style={{ fontSize: 18, fontWeight: 800 }}>Scheduled Terminal Routes</h2>
+            <span className="badge badge-warning" style={{ fontSize: 12, padding: '6px 12px' }}>
+              🔒 Route Scheduling & Fare Pricing Managed by Super Admin
+            </span>
           </div>
 
           {/* New Route Form */}

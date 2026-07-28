@@ -81,13 +81,13 @@ function App() {
           <Route path="/" element={
             session.role === 'super_admin' ? <AdminPanel session={session} /> :
             session.role === 'agent' ? <AgentDashboard session={session} /> :
-            <PassengerHome session={session} />
+            <PassengerHome session={session} mode="home" />
           } />
           
           {/* Passenger routes */}
           <Route path="/bookings" element={
             session.role === 'super_admin' ? <AdminPanel session={session} initialTab="bookings" /> :
-            <PassengerHome session={session} />
+            <PassengerHome session={session} mode="bookings" />
           } />
           
           {/* Admin routes */}

@@ -30,6 +30,25 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
   const [announcementMessage, setAnnouncementMessage] = useState('');
   const [announcementNote, setAnnouncementNote] = useState('');
 
+  // Super Admin Car Transfer Modal State
+  const [transferModalBooking, setTransferModalBooking] = useState<any | null>(null);
+  const [targetBusId, setTargetBusId] = useState<string>('');
+  const [targetSeatNumber, setTargetSeatNumber] = useState<string>('1');
+
+  // Super Admin Route Creation & Fare Pricing State
+  const [showNewRouteModal, setShowNewRouteModal] = useState(false);
+  const [newRouteForm, setNewRouteForm] = useState({
+    origin: '',
+    destination: '',
+    departureTime: '',
+    estimatedArrival: '',
+    fare: '',
+    notes: '',
+  });
+
+  const [editFareJourneyModal, setEditFareJourneyModal] = useState<any | null>(null);
+  const [newFareInput, setNewFareInput] = useState<string>('');
+
   const tabs = [
     { id: 'overview',       label: '📊',  fullLabel: 'Overview' },
     { id: 'routes',         label: '📍',  fullLabel: 'Master Routes' },
@@ -133,10 +152,85 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
   const handleDeleteBus = async (row: any) => {
     if (!window.confirm(`Delete bus "${row.name}"?`)) return;
     try {
-      await requestJson(`/agent/buses/${row.id}`, { method: 'DELETE' });
+      await requestJson(`/admin/buses/${row.id}`, { method: 'DELETE' });
       flashSuccess('Bus deleted.');
       fetchData();
     } catch (err: any) { setError(err.message); }
+  };
+
+  const handleTransferPassenger = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferModalBooking || !targetBusId || !targetSeatNumber) return;
+    setError('');
+    try {
+      const res = await requestJson<any>(`/admin/bookings/${transferModalBooking.id}/reassign`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          targetBusId: Number(targetBusId),
+          seatNumber: Number(targetSeatNumber),
+        }),
+      });
+      flashSuccess(res.message || 'Passenger reassigned successfully!');
+      setTransferModalBooking(null);
+      fetchData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to reassign passenger.');
+    }
+  };
+
+  const handleCreateRoute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRouteForm.origin || !newRouteForm.destination || !newRouteForm.departureTime || !newRouteForm.fare) {
+      setError('Origin, Destination, Departure Time, and Fare Price are required.');
+      return;
+    }
+    const fareVal = Number(newRouteForm.fare);
+    if (isNaN(fareVal) || fareVal <= 0) {
+      setError('Fare price must be a valid positive number.');
+      return;
+    }
+    setError('');
+    try {
+      const res = await requestJson<any>('/admin/journeys', {
+        method: 'POST',
+        body: JSON.stringify({
+          origin: newRouteForm.origin,
+          destination: newRouteForm.destination,
+          departureTime: new Date(newRouteForm.departureTime).toISOString(),
+          estimatedArrival: newRouteForm.estimatedArrival ? new Date(newRouteForm.estimatedArrival).toISOString() : null,
+          fare: fareVal,
+          notes: newRouteForm.notes || null,
+        }),
+      });
+      flashSuccess(`✓ Route ${res.journey.origin} → ${res.journey.destination} created with fare GHS ${res.journey.fare}!`);
+      setShowNewRouteModal(false);
+      setNewRouteForm({ origin: '', destination: '', departureTime: '', estimatedArrival: '', fare: '', notes: '' });
+      fetchData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to create route');
+    }
+  };
+
+  const handleUpdateRouteFare = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editFareJourneyModal || !newFareInput) return;
+    const val = Number(newFareInput);
+    if (isNaN(val) || val <= 0) {
+      setError('Enter a valid positive fare amount.');
+      return;
+    }
+    setError('');
+    try {
+      const res = await requestJson<any>(`/admin/journeys/${editFareJourneyModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ fare: val }),
+      });
+      flashSuccess(res.message || 'Route fare updated successfully!');
+      setEditFareJourneyModal(null);
+      fetchData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update route fare');
+    }
   };
 
   const handleDeleteJourney = async (jId: string) => {
@@ -177,6 +271,7 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
   /* ── Column Definitions ── */
   const bookingCols = [
     { key: 'phone', label: 'Passenger' },
+    { key: 'busId', label: 'Car / Bus', render: (v: number) => <strong>Bus #{v}</strong> },
     { key: 'seatNumber', label: 'Seat', render: (v: number) => v ? <strong style={{ color: 'var(--accent)' }}>#{v}</strong> : <span style={{ color: 'var(--text-muted)' }}>—</span> },
     { key: 'status', label: 'Status', render: (v: string) => <span className={`badge ${v === 'confirmed' ? 'badge-success' : v === 'boarded' ? 'badge-info' : v === 'missed_bus' ? 'badge-danger' : 'badge-neutral'}`}>{v}</span> },
     { key: 'paymentStatus', label: 'Payment', render: (v: string) => <span className={`badge ${v === 'paid' ? 'badge-success' : v === 'rebooked_free' ? 'badge-info' : 'badge-warning'}`}>{v}</span> },
@@ -373,27 +468,35 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
             <div className="glass-card">
               <div className="glass-card-header mb-20">
                 <div>
-                  <h2 style={{ marginBottom: 4 }}>Nationwide Routes & Journeys</h2>
-                  <p className="text-sm text-muted">All trips scheduled by Field Agents across Ghana — read, inspect, and remove invalid routes.</p>
+                  <h2 style={{ marginBottom: 4 }}>Nationwide Routes & Route-Specific Pricing</h2>
+                  <p className="text-sm text-muted">Create routes, set individual route ticket prices, and update prices over time as fares change.</p>
                 </div>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  disabled={journeys.length === 0}
-                  onClick={() => downloadCsv(
-                    journeys.map(j => ({ id: j.id, origin: j.origin, destination: j.destination, departureTime: j.departureTime, fare: j.fare, status: j.status, booked: j.bookedCount, buses: j.busCount })),
-                    `skipq-routes-${new Date().toISOString().slice(0, 10)}.csv`
-                  )}
-                >
-                  ⬇️ Export CSV
-                </button>
+                <div className="flex gap-8">
+                  <button className="btn btn-primary btn-sm" onClick={() => setShowNewRouteModal(true)}>
+                    ＋ Schedule New Route
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={journeys.length === 0}
+                    onClick={() => downloadCsv(
+                      journeys.map(j => ({ id: j.id, origin: j.origin, destination: j.destination, departureTime: j.departureTime, fare: j.fare, status: j.status, booked: j.bookedCount, buses: j.busCount })),
+                      `skipq-routes-${new Date().toISOString().slice(0, 10)}.csv`
+                    )}
+                  >
+                    ⬇️ Export CSV
+                  </button>
+                </div>
               </div>
               <DataTable
                 columns={routeCols}
                 data={journeys}
                 searchKeys={['origin', 'destination', 'status']}
-                onRowAction={(row) => handleDeleteJourney(row.id)}
-                actionLabel="🗑 Delete"
-                actionVariant="btn-danger btn-sm"
+                onRowAction={(row) => {
+                  setEditFareJourneyModal(row);
+                  setNewFareInput(String(row.fare || stats?.globalFare || 70));
+                }}
+                actionLabel="✏️ Edit Fare"
+                actionVariant="btn-secondary btn-sm"
               />
             </div>
           )}
@@ -444,7 +547,17 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
                   ⬇️ Export CSV
                 </button>
               </div>
-              <DataTable columns={bookingCols} data={bookings} searchKeys={['phone', 'status', 'paymentStatus']} />
+              <DataTable
+                columns={bookingCols}
+                data={bookings}
+                searchKeys={['phone', 'status', 'paymentStatus']}
+                onRowAction={(b) => {
+                  setTransferModalBooking(b);
+                  if (buses.length > 0) setTargetBusId(String(buses[0].id));
+                }}
+                actionLabel="🔁 Move Car"
+                actionVariant="btn-secondary btn-sm"
+              />
             </div>
           )}
 
@@ -607,6 +720,192 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
             </div>
           )}
         </>
+      )}
+
+      {/* Super Admin Passenger Car Transfer Modal */}
+      {transferModalBooking && (
+        <div className="modal-overlay" onClick={() => setTransferModalBooking(null)}>
+          <div className="modal" style={{ maxWidth: 440 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>🔁 Transfer Passenger to Another Car</h2>
+              <button className="modal-close" onClick={() => setTransferModalBooking(null)}>✕</button>
+            </div>
+
+            <p className="text-sm text-muted mb-16">
+              Reassign passenger <strong>{transferModalBooking.phone}</strong> from Bus #{transferModalBooking.busId} (Seat #{transferModalBooking.seatNumber || 'TBA'}) to a new car and assigned seat.
+            </p>
+
+            <form onSubmit={handleTransferPassenger}>
+              <div className="form-group mb-16">
+                <label className="form-label">Select Target Bus / Car *</label>
+                <select
+                  className="form-select"
+                  value={targetBusId}
+                  onChange={e => setTargetBusId(e.target.value)}
+                  required
+                >
+                  {buses.map(b => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.carNumber || `Bus #${b.id}`}) — {b.seatsLeft}/{b.totalSeats} seats left [{b.status}]
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group mb-20">
+                <label className="form-label">Assigned Seat Number *</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  className="form-input"
+                  value={targetSeatNumber}
+                  onChange={e => setTargetSeatNumber(e.target.value)}
+                  placeholder="e.g. 5"
+                  required
+                />
+              </div>
+
+              <div className="modal-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => setTransferModalBooking(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">✓ Reassign & Transfer</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin Schedule New Route Modal */}
+      {showNewRouteModal && (
+        <div className="modal-overlay" onClick={() => setShowNewRouteModal(false)}>
+          <div className="modal" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>📍 Schedule New Master Route</h2>
+              <button className="modal-close" onClick={() => setShowNewRouteModal(false)}>✕</button>
+            </div>
+
+            <p className="text-sm text-muted mb-16">
+              Create a new corridor route and set its specific ticket fare price.
+            </p>
+
+            <form onSubmit={handleCreateRoute}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Origin City *</label>
+                  <input
+                    className="form-input"
+                    placeholder="e.g. Koforidua"
+                    value={newRouteForm.origin}
+                    onChange={e => setNewRouteForm({ ...newRouteForm, origin: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Destination City *</label>
+                  <input
+                    className="form-input"
+                    placeholder="e.g. Kumasi"
+                    value={newRouteForm.destination}
+                    onChange={e => setNewRouteForm({ ...newRouteForm, destination: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Departure Time *</label>
+                  <input
+                    type="datetime-local"
+                    className="form-input"
+                    value={newRouteForm.departureTime}
+                    onChange={e => setNewRouteForm({ ...newRouteForm, departureTime: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Estimated Arrival</label>
+                  <input
+                    type="datetime-local"
+                    className="form-input"
+                    value={newRouteForm.estimatedArrival}
+                    onChange={e => setNewRouteForm({ ...newRouteForm, estimatedArrival: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="form-group mb-16">
+                <label className="form-label">Route Ticket Fare Price (GHS) *</label>
+                <div className="fare-input-group">
+                  <span className="currency-tag">GHS</span>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-input"
+                    placeholder="e.g. 120"
+                    value={newRouteForm.fare}
+                    onChange={e => setNewRouteForm({ ...newRouteForm, fare: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="form-group mb-20">
+                <label className="form-label">Route Notes / Special Instructions</label>
+                <input
+                  className="form-input"
+                  placeholder="e.g. Non-stop express service via VIP Terminal"
+                  value={newRouteForm.notes}
+                  onChange={e => setNewRouteForm({ ...newRouteForm, notes: e.target.value })}
+                />
+              </div>
+
+              <div className="modal-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => setShowNewRouteModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">✓ Create Route with Fare</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin Update Route Fare Modal */}
+      {editFareJourneyModal && (
+        <div className="modal-overlay" onClick={() => setEditFareJourneyModal(null)}>
+          <div className="modal" style={{ maxWidth: 440 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>✏️ Update Route Ticket Price</h2>
+              <button className="modal-close" onClick={() => setEditFareJourneyModal(null)}>✕</button>
+            </div>
+
+            <p className="text-sm text-muted mb-16">
+              Adjust the ticket fare for route <strong>{editFareJourneyModal.origin} → {editFareJourneyModal.destination}</strong>.
+            </p>
+
+            <form onSubmit={handleUpdateRouteFare}>
+              <div className="form-group mb-20">
+                <label className="form-label">New Route Ticket Price (GHS) *</label>
+                <div className="fare-input-group">
+                  <span className="currency-tag">GHS</span>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-input"
+                    value={newFareInput}
+                    onChange={e => setNewFareInput(e.target.value)}
+                    placeholder="e.g. 120"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="modal-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => setEditFareJourneyModal(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">✓ Save New Route Price</button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

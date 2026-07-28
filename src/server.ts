@@ -485,20 +485,27 @@ app.post("/auth/verify-otp", async (req: Request, res: Response) => {
   if (record.code !== code) {
     return sendError(res, 401, "Invalid OTP code.");
   }
-
   const requestedRole = normalizeRole(req.body.role);
+  const nameInput = req.body?.name ? String(req.body.name).trim() : null;
 
   const user = await prisma.user.upsert({
     where: { phone },
-    update: { role: requestedRole },
-    create: { phone, role: requestedRole },
+    update: {
+      role: requestedRole,
+      ...(nameInput ? { name: nameInput } : {}),
+    },
+    create: {
+      phone,
+      role: requestedRole,
+      name: nameInput,
+    },
   });
 
   await prisma.otpCode.delete({
     where: { phone },
   });
 
-  const token = jwt.sign({ phone: user.phone, role: user.role }, jwtSecret, {
+  const token = jwt.sign({ phone: user.phone, role: user.role, name: user.name }, jwtSecret, {
     expiresIn: "7d",
     subject: user.phone,
   });
@@ -509,16 +516,19 @@ app.post("/auth/verify-otp", async (req: Request, res: Response) => {
     user: {
       phone: user.phone,
       role: user.role,
+      name: user.name,
     },
   });
 });
 
-app.get("/auth/me", authenticateRequest, (req: AuthenticatedRequest, res: Response) => {
+app.get("/auth/me", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
+  const userRecord = await prisma.user.findUnique({ where: { phone: req.user?.phone ?? "" } });
   res.json({
     ok: true,
     user: {
       phone: req.user?.phone,
-      role: req.user?.role ?? "passenger",
+      role: req.user?.role,
+      name: userRecord?.name ?? null,
     },
   });
 });
@@ -721,6 +731,73 @@ app.get("/admin/bookings", authenticateRequest, authorizeRoles(["super_admin"]),
   });
 
   res.json({ bookings });
+});
+
+// --- Super Admin: Transfer passenger to another car & seat ---
+app.patch("/admin/bookings/:id/reassign", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const bookingId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const targetBusId = req.body?.targetBusId ? Number(req.body.targetBusId) : null;
+  const newSeatNumber = req.body?.seatNumber ? Number(req.body.seatNumber) : null;
+
+  if (!targetBusId || !newSeatNumber) {
+    return sendError(res, 400, "Target bus/car and seat number are required.");
+  }
+
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+  if (!booking) {
+    return sendError(res, 404, "Booking not found.");
+  }
+
+  const targetBus = await prisma.bus.findUnique({ where: { id: targetBusId } });
+  if (!targetBus) {
+    return sendError(res, 404, "Target bus/car not found.");
+  }
+
+  if (newSeatNumber < 1 || newSeatNumber > targetBus.totalSeats) {
+    return sendError(res, 400, `Seat number must be between 1 and ${targetBus.totalSeats}.`);
+  }
+
+  const seatOccupied = await prisma.booking.findFirst({
+    where: {
+      busId: targetBusId,
+      seatNumber: newSeatNumber,
+      status: { in: ["confirmed", "boarded"] },
+      id: { not: bookingId },
+    },
+  });
+
+  if (seatOccupied) {
+    return sendError(res, 400, `Seat #${newSeatNumber} on ${targetBus.name} is already occupied by passenger ${seatOccupied.phone}.`);
+  }
+
+  const oldBusId = booking.busId;
+
+  await prisma.$transaction([
+    prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        busId: targetBus.id,
+        journeyId: targetBus.journeyId ?? booking.journeyId,
+        seatNumber: newSeatNumber,
+        notes: `${booking.notes ?? ''} | Transferred to ${targetBus.name} (Seat #${newSeatNumber}) by Super Admin`,
+      },
+    }),
+    ...(oldBusId !== targetBus.id ? [
+      prisma.bus.update({
+        where: { id: targetBus.id },
+        data: { seatsLeft: Math.max(0, targetBus.seatsLeft - 1) },
+      }),
+      prisma.$executeRawUnsafe(
+        `UPDATE "Bus" SET "seatsLeft" = MIN("totalSeats", "seatsLeft" + 1) WHERE "id" = ?`,
+        oldBusId
+      )
+    ] : [])
+  ]);
+
+  res.json({
+    ok: true,
+    message: `Successfully transferred passenger (${booking.phone}) to ${targetBus.name} at Seat #${newSeatNumber}!`,
+  });
 });
 
 app.post("/bookings/:id/pay", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
@@ -1302,8 +1379,8 @@ app.get("/agent/headcount", authenticateRequest, authorizeRoles(["agent", "super
 // JOURNEY ENDPOINTS
 // ================================================================
 
-// --- Agent: Create a journey ---
-app.post("/agent/journeys", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+// --- Super Admin: Create a new route with route-specific fare ---
+app.post("/admin/journeys", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
   const origin = String(req.body?.origin ?? '').trim();
   const destination = String(req.body?.destination ?? '').trim();
   const departureTime = req.body?.departureTime ? new Date(req.body.departureTime) : null;
@@ -1315,7 +1392,10 @@ app.post("/agent/journeys", authenticateRequest, authorizeRoles(["agent", "super
     return sendError(res, 400, 'Origin and destination are required.');
   }
   if (!departureTime || isNaN(departureTime.getTime())) {
-    return sendError(res, 400, 'A valid departureTime is required (ISO 8601 string).');
+    return sendError(res, 400, 'A valid departure time is required.');
+  }
+  if (fare === null || isNaN(fare) || fare <= 0) {
+    return sendError(res, 400, 'Route fare price (GHS) is required and must be a positive number.');
   }
 
   const journey = await prisma.journey.create({
@@ -1326,7 +1406,42 @@ app.post("/agent/journeys", authenticateRequest, authorizeRoles(["agent", "super
       estimatedArrival,
       fare,
       notes,
-      agentPhone: req.user?.phone ?? 'unknown',
+      agentPhone: req.user?.phone ?? 'super_admin',
+      status: 'scheduled',
+    },
+  });
+
+  res.status(201).json({ ok: true, journey });
+});
+
+// Alias for backward compatibility (restricted to super_admin)
+app.post("/agent/journeys", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const origin = String(req.body?.origin ?? '').trim();
+  const destination = String(req.body?.destination ?? '').trim();
+  const departureTime = req.body?.departureTime ? new Date(req.body.departureTime) : null;
+  const estimatedArrival = req.body?.estimatedArrival ? new Date(req.body.estimatedArrival) : null;
+  const fare = req.body?.fare != null ? Number(req.body.fare) : null;
+  const notes = req.body?.notes ? String(req.body.notes).trim() : null;
+
+  if (!origin || !destination) {
+    return sendError(res, 400, 'Origin and destination are required.');
+  }
+  if (!departureTime || isNaN(departureTime.getTime())) {
+    return sendError(res, 400, 'A valid departure time is required.');
+  }
+  if (fare === null || isNaN(fare) || fare <= 0) {
+    return sendError(res, 400, 'Route fare price (GHS) is required and must be a positive number.');
+  }
+
+  const journey = await prisma.journey.create({
+    data: {
+      origin,
+      destination,
+      departureTime,
+      estimatedArrival,
+      fare,
+      notes,
+      agentPhone: req.user?.phone ?? 'super_admin',
       status: 'scheduled',
     },
   });
@@ -1624,8 +1739,32 @@ app.patch("/agent/buses/:id/reorder", authenticateRequest, authorizeRoles(["agen
 
 
 
-// --- Agent: Update journey ---
-app.patch("/agent/journeys/:id", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+// --- Super Admin: Update route details & route fare price ---
+app.patch("/admin/journeys/:id", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const journey = await prisma.journey.findUnique({ where: { id: journeyId } });
+
+  if (!journey) return sendError(res, 404, 'Route not found.');
+
+  const data: any = {};
+  if (req.body?.origin) data.origin = String(req.body.origin).trim();
+  if (req.body?.destination) data.destination = String(req.body.destination).trim();
+  if (req.body?.departureTime) data.departureTime = new Date(req.body.departureTime);
+  if (req.body?.estimatedArrival) data.estimatedArrival = new Date(req.body.estimatedArrival);
+  if (req.body?.fare != null) {
+    const val = Number(req.body.fare);
+    if (isNaN(val) || val <= 0) return sendError(res, 400, 'Fare must be a positive number.');
+    data.fare = val;
+  }
+  if (req.body?.notes !== undefined) data.notes = req.body.notes ? String(req.body.notes).trim() : null;
+  if (req.body?.status) data.status = String(req.body.status).trim();
+
+  const updated = await prisma.journey.update({ where: { id: journeyId }, data });
+  res.json({ ok: true, message: `Route ${updated.origin} → ${updated.destination} fare updated to GHS ${updated.fare}.`, journey: updated });
+});
+
+// Alias for backward compatibility (restricted to super_admin for fare modifications)
+app.patch("/agent/journeys/:id", authenticateRequest, authorizeRoles(["super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
   const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const journey = await prisma.journey.findUnique({ where: { id: journeyId } });
 
@@ -1636,7 +1775,11 @@ app.patch("/agent/journeys/:id", authenticateRequest, authorizeRoles(["agent", "
   if (req.body?.destination) data.destination = String(req.body.destination).trim();
   if (req.body?.departureTime) data.departureTime = new Date(req.body.departureTime);
   if (req.body?.estimatedArrival) data.estimatedArrival = new Date(req.body.estimatedArrival);
-  if (req.body?.fare != null) data.fare = Number(req.body.fare);
+  if (req.body?.fare != null) {
+    const val = Number(req.body.fare);
+    if (isNaN(val) || val <= 0) return sendError(res, 400, 'Fare must be a positive number.');
+    data.fare = val;
+  }
   if (req.body?.notes !== undefined) data.notes = req.body.notes ? String(req.body.notes).trim() : null;
   if (req.body?.status) data.status = String(req.body.status).trim();
 
