@@ -110,7 +110,7 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
         <div className="login-brand mb-24">
           <div className="brand-icon pulse">SQ</div>
           <h1 className="text-center font-bold text-lg mt-16">Welcome to SkipQ</h1>
-          <p className="text-center text-sm text-muted mt-4">Koforidua → Accra Transit</p>
+          <p className="text-center text-sm text-muted mt-4">Ghana's Smart Bus Booking System</p>
         </div>
 
         {error && <div className="alert alert-danger mb-16">{error}</div>}
