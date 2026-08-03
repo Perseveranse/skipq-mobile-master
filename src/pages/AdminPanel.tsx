@@ -367,7 +367,7 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
               {/* KPI Grid */}
               <div className="stat-grid mb-24">
                 <StatCard icon="💰" label="Total Revenue"     value={`GHS ${(stats?.totalRevenue ?? 0).toLocaleString()}`} color="green" />
-                <StatCard icon="🎫" label="Total Bookings"    value={stats?.totalBookings ?? 0}     color="amber" />
+                <StatCard icon="🎫" label="Total Bookings"    value={stats?.totalBookings ?? 0}     color="red" />
                 <StatCard icon="📍" label="Active Routes"     value={stats?.totalJourneys ?? 0}     color="blue" />
                 <StatCard icon="🚌" label="Active Buses"      value={stats?.activeBuses ?? 0}       color="purple" />
                 <StatCard icon="👥" label="Registered Users"  value={stats?.totalUsers ?? 0}        color="blue" />

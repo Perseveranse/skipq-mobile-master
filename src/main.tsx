@@ -46,8 +46,8 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
             style={{
               padding: '12px 24px',
               borderRadius: 999,
-              background: '#f59e0b',
-              color: '#000',
+              background: '#dc2626',
+              color: '#fff',
               fontWeight: 'bold',
               border: 'none',
               cursor: 'pointer'

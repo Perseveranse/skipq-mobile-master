@@ -105,7 +105,7 @@ export function BookingTicket({ booking, onClose }: BookingTicketProps) {
       <style>
         body { font-family: system-ui, -apple-system, sans-serif; background: #fff; color: #000; padding: 24px; }
         .pass-header { background: #18181b; color: #fff; padding: 20px; border-radius: 12px; margin-bottom: 20px; }
-        .seat-box { background: #f59e0b; color: #000; padding: 16px; border-radius: 12px; text-align: center; margin: 16px 0; font-weight: 900; font-size: 32px; }
+        .seat-box { background: #dc2626; color: #fff; padding: 16px; border-radius: 12px; text-align: center; margin: 16px 0; font-weight: 900; font-size: 32px; }
         .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eee; font-size: 14px; }
         .ref { font-family: monospace; font-size: 24px; font-weight: 900; text-align: center; margin: 16px 0; letter-spacing: 4px; }
         .qr-wrap { text-align: center; margin: 16px 0; }
@@ -128,11 +128,11 @@ export function BookingTicket({ booking, onClose }: BookingTicketProps) {
         <div id="skipq-ticket-print">
           {/* Boarding Pass Header */}
           <div style={{
-            background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+            background: 'linear-gradient(135deg, #ef4444, #dc2626)',
             borderRadius: 16,
             padding: '20px 24px',
             marginBottom: 16,
-            color: '#000'
+            color: '#fff'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em', opacity: 0.8 }}>SkipQ Express Pass</span>

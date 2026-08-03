@@ -102,7 +102,7 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
   };
 
   const isExpired = step === 2 && secondsLeft === 0;
-  const timerColor = secondsLeft <= 60 ? 'var(--danger)' : secondsLeft <= 120 ? '#f59e0b' : 'var(--text-muted)';
+  const timerColor = secondsLeft <= 60 ? 'var(--danger)' : secondsLeft <= 120 ? '#ef4444' : 'var(--text-muted)';
 
   return (
     <div className="login-page fade-in">
