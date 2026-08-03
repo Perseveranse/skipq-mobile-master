@@ -58,12 +58,11 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
         onClick={onClose}
       />
       <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
-        {/* Brand */}
+        {/* Brand — logo only */}
         <div className="sidebar-brand">
           <div className="sidebar-brand-icon">
             <img src="/logo.png" alt="SkipQ Logo" />
           </div>
-          <span className="sidebar-brand-text">SkipQ</span>
         </div>
 
         {/* Navigation */}
