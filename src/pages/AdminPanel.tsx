@@ -6,6 +6,12 @@ import { DataTable } from '../components/DataTable';
 
 export function AdminPanel({ session, initialTab = 'overview' }: { session: AuthSession; initialTab?: string }) {
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  // Sync tab when navigating via sidebar (React reuses the same component
+  // instance across routes, so useState(initialTab) only fires once on mount)
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [stats, setStats] = useState<any>(null);
   const [bookings, setBookings] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
@@ -626,7 +632,7 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
           {/* 6. SYSTEM ALERTS                                  */}
           {/* ================================================= */}
           {activeTab === 'announcements' && (
-            <div style={{ maxWidth: 640, margin: '0 auto' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, alignItems: 'start' }}>
               <div className="glass-card">
                 <div style={{ marginBottom: 24 }}>
                   <div className="page-eyebrow">Live Communication</div>
@@ -667,6 +673,38 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
                 <button className="btn btn-primary w-full" onClick={handleSaveAnnouncement}>
                   📢 Broadcast to All Portals
                 </button>
+              </div>
+
+              {/* Right column — status & guidance */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div className="glass-card">
+                  <div className="page-eyebrow" style={{ marginBottom: 8 }}>Current Status</div>
+                  <h3 style={{ fontSize: 16, marginBottom: 12 }}>📡 Live Broadcast State</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--red-100)', fontSize: 14 }}>
+                      <span style={{ color: 'var(--text-muted)' }}>Agent Alert</span>
+                      <span style={{ fontWeight: 700, maxWidth: 180, textAlign: 'right', fontSize: 12 }}>
+                        {systemState?.agentMessage ? systemState.agentMessage.slice(0, 40) + '…' : '—'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 0', fontSize: 14 }}>
+                      <span style={{ color: 'var(--text-muted)' }}>Passenger Note</span>
+                      <span style={{ fontWeight: 700, fontSize: 12 }}>
+                        {systemState?.agentNote || '—'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ background: 'var(--red-50)', border: '1px solid var(--red-200)', borderRadius: 'var(--radius-lg)', padding: '16px 20px' }}>
+                  <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--red-800)', marginBottom: 8 }}>📋 Broadcast Guidelines</div>
+                  <ul style={{ fontSize: 13, color: 'var(--text-muted)', paddingLeft: 18, lineHeight: 1.7 }}>
+                    <li>Agent alerts appear on all field agent dashboards immediately.</li>
+                    <li>Passenger notes show as a banner on the passenger home screen.</li>
+                    <li>Keep messages short and clear — under 100 characters for notes.</li>
+                    <li>Broadcast to clear (empty message) to remove active alerts.</li>
+                  </ul>
+                </div>
               </div>
             </div>
           )}
