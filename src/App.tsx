@@ -65,7 +65,7 @@ function App() {
   return (
     <div className="app-layout">
       <div className="mobile-header">
-        <button className="hamburger-btn" onClick={() => setSidebarOpen(true)}>☰</button>
+        <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>☰</button>
         <span className="font-bold">SkipQ</span>
         <div style={{ width: 40 }} />
       </div>
@@ -76,32 +76,34 @@ function App() {
         onLogout={handleLogout}
       />
       <main className="main-content">
-        <Routes>
-          {/* Role-based home */}
-          <Route path="/" element={
-            session.role === 'super_admin' ? <AdminPanel session={session} /> :
-            session.role === 'agent' ? <AgentDashboard session={session} /> :
-            <PassengerHome session={session} mode="home" />
-          } />
-          
-          {/* Passenger routes */}
-          <Route path="/bookings" element={
-            session.role === 'super_admin' ? <AdminPanel session={session} initialTab="bookings" /> :
-            <PassengerHome session={session} mode="bookings" />
-          } />
-          
-          {/* Admin routes */}
-          <Route path="/users" element={<AdminPanel session={session} initialTab="users" />} />
-          <Route path="/fleet" element={<AdminPanel session={session} initialTab="fleet" />} />
-          <Route path="/tickets" element={<AdminPanel session={session} initialTab="tickets" />} />
-          
-          {/* Shared routes */}
-          <Route path="/support" element={<SupportPage session={session} />} />
-          <Route path="/profile" element={<ProfilePage session={session} onLogout={handleLogout} />} />
-          
-          {/* Fallback */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <div className="main-content-inner">
+          <Routes>
+            {/* Role-based home */}
+            <Route path="/" element={
+              session.role === 'super_admin' ? <AdminPanel session={session} /> :
+              session.role === 'agent' ? <AgentDashboard session={session} /> :
+              <PassengerHome session={session} mode="home" />
+            } />
+            
+            {/* Passenger routes */}
+            <Route path="/bookings" element={
+              session.role === 'super_admin' ? <AdminPanel session={session} initialTab="bookings" /> :
+              <PassengerHome session={session} mode="bookings" />
+            } />
+            
+            {/* Admin routes */}
+            <Route path="/users" element={<AdminPanel session={session} initialTab="users" />} />
+            <Route path="/fleet" element={<AdminPanel session={session} initialTab="fleet" />} />
+            <Route path="/tickets" element={<AdminPanel session={session} initialTab="tickets" />} />
+            
+            {/* Shared routes */}
+            <Route path="/support" element={<SupportPage session={session} />} />
+            <Route path="/profile" element={<ProfilePage session={session} onLogout={handleLogout} />} />
+            
+            {/* Fallback */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
       </main>
     </div>
   );

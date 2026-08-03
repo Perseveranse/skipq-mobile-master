@@ -81,7 +81,7 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
             <span className="link-icon">👤</span>
             Profile
           </Link>
-          <button className="sidebar-link" onClick={onLogout}>
+          <button className="sidebar-link sidebar-link-button" onClick={onLogout}>
             <span className="link-icon">🚪</span>
             Logout
           </button>
@@ -89,7 +89,7 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
 
         <div className="sidebar-footer">
           <div className="sidebar-user">
-            <div className="sidebar-user-avatar">
+            <div className="sidebar-avatar">
               {(session.name ? session.name.trim().slice(0, 2) : session.phone.slice(-2)).toUpperCase()}
             </div>
             <div className="sidebar-user-info">
