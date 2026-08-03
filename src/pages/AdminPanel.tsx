@@ -332,8 +332,8 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
       <div className="admin-header-banner">
         <div className="page-eyebrow">Enterprise Administration</div>
         <h1>⚡ Super Admin Command Center</h1>
-        <p style={{ color: 'var(--text-secondary)', marginTop: 6, fontSize: 14 }}>
-          Logged in as <strong style={{ color: 'var(--accent)' }}>{session?.name || session?.phone}</strong>
+        <p style={{ color: 'rgba(255,255,255,0.75)', marginTop: 6, fontSize: 14 }}>
+          Logged in as <strong style={{ color: 'var(--yellow-400)' }}>{session?.name || session?.phone}</strong>
           &nbsp;·&nbsp; Full system access granted
         </p>
       </div>
