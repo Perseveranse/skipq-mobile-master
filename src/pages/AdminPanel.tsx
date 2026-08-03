@@ -354,7 +354,7 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
 
       {loading ? (
         <div style={{ padding: '80px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
-          <div style={{ fontSize: 40, marginBottom: 12, animation: 'ambientPulse 1.5s ease-in-out infinite alternate' }}>⚡</div>
+          <div style={{ fontSize: 36, marginBottom: 12 }}>⏳</div>
           <div style={{ fontWeight: 700 }}>Loading module data…</div>
         </div>
       ) : (

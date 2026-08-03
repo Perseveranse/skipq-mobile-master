@@ -108,7 +108,9 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
     <div className="login-page fade-in">
       <div className="login-card glass-card">
         <div className="login-brand mb-24">
-          <div className="brand-icon pulse">SQ</div>
+          <div className="brand-icon pulse">
+            <img src="/logo.png" alt="SkipQ" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          </div>
           <h1 className="text-center font-bold text-lg mt-16">Welcome to SkipQ</h1>
           <p className="text-center text-sm text-muted mt-4">Ghana's Smart Bus Booking System</p>
         </div>

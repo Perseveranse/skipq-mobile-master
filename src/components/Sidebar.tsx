@@ -46,6 +46,11 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
         ? 'Field Agent'
         : 'Passenger';
 
+  const initials = (session.name
+    ? session.name.trim().split(' ').map(w => w[0]).join('').slice(0, 2)
+    : session.phone.slice(-2)
+  ).toUpperCase();
+
   return (
     <>
       <div
@@ -53,11 +58,15 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
         onClick={onClose}
       />
       <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
+        {/* Brand */}
         <div className="sidebar-brand">
-          <div className="sidebar-brand-icon">SQ</div>
-          <h2>SkipQ</h2>
+          <div className="sidebar-brand-icon">
+            <img src="/logo.png" alt="SkipQ Logo" />
+          </div>
+          <span className="sidebar-brand-text">SkipQ</span>
         </div>
 
+        {/* Navigation */}
         <nav className="sidebar-nav">
           <div className="sidebar-section-label">Navigation</div>
           {links.map((link) => (
@@ -67,36 +76,37 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
               className={`sidebar-link ${isActive(link.path) ? 'active' : ''}`}
               onClick={onClose}
             >
-              <span className="link-icon">{link.icon}</span>
+              <span className="sidebar-link-icon">{link.icon}</span>
               {link.label}
             </Link>
           ))}
 
-          <div className="sidebar-section-label">Account</div>
+          <div className="sidebar-section-label" style={{ marginTop: 12 }}>Account</div>
           <Link
             to="/profile"
             className={`sidebar-link ${isActive('/profile') ? 'active' : ''}`}
             onClick={onClose}
           >
-            <span className="link-icon">👤</span>
+            <span className="sidebar-link-icon">👤</span>
             Profile
           </Link>
-          <button className="sidebar-link sidebar-link-button" onClick={onLogout}>
-            <span className="link-icon">🚪</span>
+          <button className="sidebar-link" style={{ width: '100%', textAlign: 'left' }} onClick={onLogout}>
+            <span className="sidebar-link-icon">🚪</span>
             Logout
           </button>
         </nav>
 
-        <div className="sidebar-footer">
-          <div className="sidebar-user">
-            <div className="sidebar-avatar">
-              {(session.name ? session.name.trim().slice(0, 2) : session.phone.slice(-2)).toUpperCase()}
-            </div>
+        {/* User card */}
+        <div className="sidebar-user">
+          <div className="sidebar-user-card">
+            <div className="sidebar-avatar">{initials}</div>
             <div className="sidebar-user-info">
-              <div className="sidebar-user-phone" style={{ fontWeight: 700, color: '#fff' }}>
+              <div className="sidebar-user-name">
                 {session.name || session.phone}
               </div>
-              <div className="sidebar-user-role">{session.name ? `${session.phone} · ${roleLabel}` : roleLabel}</div>
+              <div className="sidebar-user-role">
+                {session.name ? `${session.phone} · ${roleLabel}` : roleLabel}
+              </div>
             </div>
           </div>
         </div>

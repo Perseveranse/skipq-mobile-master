@@ -66,7 +66,10 @@ function App() {
     <div className="app-layout">
       <div className="mobile-header">
         <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>☰</button>
-        <span className="font-bold">SkipQ</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <img src="/logo.png" alt="SkipQ" style={{ width: 28, height: 28, objectFit: 'contain' }} />
+          <span className="font-bold" style={{ fontFamily: 'var(--font-heading)', fontSize: 17 }}>SkipQ</span>
+        </div>
         <div style={{ width: 40 }} />
       </div>
       <Sidebar
