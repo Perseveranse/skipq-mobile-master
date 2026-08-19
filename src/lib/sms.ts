@@ -1,5 +1,6 @@
 /**
- * SkipQ SMS Utility — Arkesel API (Ghanaian SMS provider)
+ * SkipQ SMS Utility — Arkesel API v2
+ * Docs: https://developers.arkesel.com
  * Falls back to console.log when ARKESEL_API_KEY is not set (dev mode).
  */
 
@@ -17,7 +18,7 @@ function toIntlPhone(phone: string): string {
 
 /**
  * Send an SMS to one recipient.
- * In dev (no API key), the message is printed to the console.
+ * In dev (no API key), the message is printed to the console instead.
  */
 export async function sendSms(phone: string, message: string): Promise<void> {
   const recipient = toIntlPhone(phone);
@@ -41,12 +42,15 @@ export async function sendSms(phone: string, message: string): Promise<void> {
       }),
     });
 
-    const data = await res.json() as { status?: string; message?: string };
-    if (data.status !== 'success') {
-      console.warn(`[SMS] Arkesel error for ${recipient}:`, data.message);
+    const data = await res.json() as { status?: string; message?: string; sms_balance?: number };
+
+    if (data.status === 'success') {
+      console.log(`[SMS ✓] Sent to ${recipient} | Balance: ${data.sms_balance} SMS`);
+    } else {
+      console.warn(`[SMS ⚠] Arkesel error for ${recipient}:`, data.message);
     }
   } catch (err) {
-    console.error(`[SMS] Failed to send to ${recipient}:`, err);
+    console.error(`[SMS ✗] Failed to send to ${recipient}:`, err);
   }
 }
 
@@ -64,7 +68,7 @@ export function bookingConfirmationSms(opts: {
   const who = opts.isGuest && opts.guestName ? `for ${opts.guestName}` : '';
   return (
     `SkipQ Booking Confirmed ${who}!\n` +
-    `Route: ${opts.origin} → ${opts.destination}\n` +
+    `Route: ${opts.origin} -> ${opts.destination}\n` +
     `Seat: #${opts.seatNumber}\n` +
     `Departure: ${opts.departureTime}\n` +
     `Ref: ${opts.bookingId.slice(-8).toUpperCase()}\n` +
@@ -80,9 +84,9 @@ export function departureReminderSms(opts: {
   departureTime: string;
 }): string {
   return (
-    `SkipQ Reminder ⏰\n` +
+    `SkipQ Reminder!\n` +
     `Your bus departs in ~2 hours!\n` +
-    `${opts.origin} → ${opts.destination}\n` +
+    `${opts.origin} -> ${opts.destination}\n` +
     `Time: ${opts.departureTime}\n` +
     `Seat: #${opts.seatNumber}\n` +
     `Please arrive at the station early.`
