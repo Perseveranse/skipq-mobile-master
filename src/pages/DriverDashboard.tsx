@@ -230,6 +230,21 @@ export function AgentDashboard({ session }: { session: AuthSession }) {
     }
   };
 
+  const handleMarkDeparted = async () => {
+    if (!selectedJourney) return;
+    if (!window.confirm(`Mark "${selectedJourney.origin} → ${selectedJourney.destination}" as DEPARTED? This will close bookings and send all passengers their final status.`)) return;
+    setError('');
+    try {
+      await requestJson(`/agent/journeys/${selectedJourney.id}/depart`, { method: 'POST' });
+      setSuccess('Journey marked as departed! All confirmed passengers set to boarded.');
+      fetchRouteDetail(selectedJourney.id);
+    } catch (err: any) {
+      setError(err.message || 'Failed to mark departure');
+    } finally {
+      setTimeout(() => setSuccess(''), 5000);
+    }
+  };
+
   const handleSelectBus = (b: BusDetail) => {
     setSelectedBus(b);
     setViewLevel('bus-manifest');
@@ -518,6 +533,34 @@ export function AgentDashboard({ session }: { session: AuthSession }) {
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>boarded total</div>
               </div>
+            </div>
+
+            {/* Departure Action */}
+            <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-glass)', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {(selectedJourney as any).departedAt ? (
+                <div style={{
+                  background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.4)',
+                  borderRadius: 10, padding: '8px 16px', fontSize: 13, fontWeight: 700, color: '#16a34a',
+                  display: 'flex', alignItems: 'center', gap: 8,
+                }}>
+                  ✈️ Departed at {new Date((selectedJourney as any).departedAt).toLocaleTimeString('en-GH', { hour: '2-digit', minute: '2-digit' })}
+                </div>
+              ) : (
+                <button
+                  className="btn btn-primary"
+                  onClick={handleMarkDeparted}
+                  style={{ background: 'linear-gradient(135deg,#16a34a,#15803d)', fontSize: 13 }}
+                >
+                  ✈️ Mark as Departed
+                </button>
+              )}
+              <button
+                className="btn btn-secondary"
+                onClick={() => fetchRouteDetail(selectedJourney.id)}
+                style={{ fontSize: 13 }}
+              >
+                🔄 Refresh
+              </button>
             </div>
           </div>
 

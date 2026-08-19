@@ -72,9 +72,9 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
     <div className="fade-in" style={{ width: '100%' }}>
       {/* Page Header */}
       <div className="page-header mb-24">
-        <div className="page-eyebrow">Account</div>
-        <h1>My Profile</h1>
-        <p>Manage your personal information and account settings</p>
+        <div className="page-eyebrow">👋 Account</div>
+        <h1>Hi{name ? `, ${name.split(' ')[0]}` : ''}!</h1>
+        <p>Manage your personal information and account settings.</p>
       </div>
 
       {/* Two-column layout */}
@@ -92,14 +92,14 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
           <div className="glass-card" style={{ textAlign: 'center', padding: '32px 24px' }}>
             {/* Avatar circle */}
             <div style={{
-              width: 96, height: 96,
+              width: 100, height: 100,
               borderRadius: '50%',
-              background: 'linear-gradient(135deg, var(--red-600), var(--red-800))',
+              background: 'linear-gradient(135deg, var(--red-500), var(--red-800))',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontWeight: 800, fontSize: 32, color: '#ffffff',
+              fontWeight: 800, fontSize: 34, color: '#ffffff',
               margin: '0 auto 16px',
-              boxShadow: '0 8px 24px rgba(185,28,28,0.3)',
-              border: '3px solid var(--red-100)',
+              boxShadow: '0 8px 30px rgba(185,28,28,0.35), 0 0 0 4px rgba(220,38,38,0.1)',
+              letterSpacing: '-0.02em',
             }}>
               {initials}
             </div>
@@ -153,7 +153,7 @@ export function ProfilePage({ session, onLogout }: { session: AuthSession; onLog
 
           {/* Logout button */}
           <button className="btn btn-danger w-full" onClick={onLogout}
-            style={{ padding: '13px', fontSize: 14 }}>
+            style={{ padding: '13px', fontSize: 14, marginTop: 4 }}>
             🚪 Sign Out
           </button>
         </div>

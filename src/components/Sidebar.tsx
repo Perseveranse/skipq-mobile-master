@@ -8,6 +8,13 @@ type SidebarProps = {
   onLogout: () => void;
 };
 
+function getGreeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
 export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
   const location = useLocation();
 
@@ -51,6 +58,8 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
     : session.phone.slice(-2)
   ).toUpperCase();
 
+  const firstName = session.name?.split(' ')[0] || null;
+
   return (
     <>
       <div
@@ -91,7 +100,7 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
           </Link>
           <button className="sidebar-link" style={{ width: '100%', textAlign: 'left' }} onClick={onLogout}>
             <span className="sidebar-link-icon">🚪</span>
-            Logout
+            Sign Out
           </button>
         </nav>
 
@@ -101,7 +110,7 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
             <div className="sidebar-avatar">{initials}</div>
             <div className="sidebar-user-info">
               <div className="sidebar-user-name">
-                {session.name || session.phone}
+                {firstName ? `${getGreeting()}, ${firstName}!` : session.phone}
               </div>
               <div className="sidebar-user-role">
                 {session.name ? `${session.phone} · ${roleLabel}` : roleLabel}

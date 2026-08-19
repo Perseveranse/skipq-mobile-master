@@ -71,6 +71,11 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
   const [rebookModalBooking, setRebookModalBooking] = useState<any | null>(null);
   const [rebookJourneyId, setRebookJourneyId] = useState<string>('');
 
+  // Guest booking state
+  const [isGuestBooking, setIsGuestBooking] = useState(false);
+  const [guestName, setGuestName]   = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+
   const openPaystack = () => {
     setError('');
     if (!selectedSeat) {
@@ -112,11 +117,23 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
       setPaymentLoading(false);
       return;
     }
+    if (isGuestBooking && !guestName.trim()) {
+      setError('Please enter the guest\'s full name.');
+      setPaymentLoading(false);
+      return;
+    }
+    if (isGuestBooking && !guestPhone.trim()) {
+      setError('Please enter the guest\'s phone number.');
+      setPaymentLoading(false);
+      return;
+    }
     try {
       const body: any = {
-        phone: session?.phone,
         journeyId: selectedJourney?.id ?? null,
         seatNumber: selectedSeat,
+        isGuestBooking,
+        guestName:  isGuestBooking ? guestName.trim()  : undefined,
+        guestPhone: isGuestBooking ? guestPhone.trim() : undefined,
       };
       if (paystackRef) body.paystackRef = paystackRef;
 
@@ -125,8 +142,13 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
         body: JSON.stringify(body),
       });
       if (res.error) throw new Error(res.error);
-      setSuccess(`Seat #${selectedSeat} booked successfully!`);
+
+      const successMsg = isGuestBooking
+        ? `Guest seat #${selectedSeat} booked for ${guestName}!`
+        : `Seat #${selectedSeat} booked successfully!`;
+      setSuccess(successMsg);
       setSelectedSeat(null);
+      setIsGuestBooking(false); setGuestName(''); setGuestPhone('');
       await fetchData();
       const latest = await requestJson<any>('/my/bookings');
       if (latest.bookings?.length > 0) {
@@ -137,7 +159,8 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
           busName: busState?.activeBus?.name,
           journeyRoute: selectedJourney ? `${selectedJourney.origin} → ${selectedJourney.destination}` : 'Koforidua → Accra',
         });
-        setSmsNotification(`📱 SMS Alert sent to ${session?.phone}: "Your SkipQ Ticket #${shortRef} for Seat #${newBooking.seatNumber || 'TBA'} is confirmed! Tap '🎫 Pass' in My Bookings to view your QR pass."`);
+        const smsTarget = isGuestBooking ? guestPhone.trim() : session?.phone;
+        setSmsNotification(`📱 SMS sent to ${smsTarget}: "SkipQ Booking Confirmed${isGuestBooking ? ` for ${guestName}` : ''}! Seat #${newBooking.seatNumber || 'TBA'} — Ref: #${shortRef}"`);
         setTimeout(() => setSmsNotification(null), 12000);
       }
     } catch (err: any) {
@@ -433,51 +456,54 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                     return (
                       <div
                         key={j.id}
-                        className="glass-card"
-                        style={{ cursor: 'pointer', transition: 'all 0.2s' }}
+                        className="journey-card"
                         onClick={() => { setSelectedJourney(j); setFare(journeyFare); }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>
                           <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-                              <span style={{ fontWeight: 800, fontSize: 17 }}>{j.origin}</span>
-                              <span style={{ color: 'var(--accent)', fontSize: 18, fontWeight: 900 }}>→</span>
-                              <span style={{ fontWeight: 800, fontSize: 17 }}>{j.destination}</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                              <span style={{ fontWeight: 800, fontSize: 18, color: 'var(--text-primary)' }}>{j.origin}</span>
+                              <span style={{
+                                background: 'var(--red-50)', border: '1px solid var(--red-200)',
+                                borderRadius: 'var(--radius-full)', padding: '2px 10px',
+                                color: 'var(--accent)', fontSize: 13, fontWeight: 900, flexShrink: 0,
+                              }}>→</span>
+                              <span style={{ fontWeight: 800, fontSize: 18, color: 'var(--text-primary)' }}>{j.destination}</span>
                             </div>
-                            <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                              🕐 {formatTime(j.departureTime)}
-                              {duration && <span> · ⏱ {duration}</span>}
-                              {j.estimatedArrival && <span> · Arrives ~{formatTime(j.estimatedArrival)}</span>}
+                            <div style={{ fontSize: 13, color: 'var(--text-muted)', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                              <span>🕐 {formatTime(j.departureTime)}</span>
+                              {duration && <span>⏱ {duration}</span>}
+                              {j.estimatedArrival && <span>🏁 ~{formatTime(j.estimatedArrival)}</span>}
                             </div>
                           </div>
-                          <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 12 }}>
-                            <div style={{ fontWeight: 900, fontSize: 20, color: 'var(--accent)' }}>GHS {journeyFare}</div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>per seat</div>
+                          <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 16 }}>
+                            <div style={{ fontWeight: 900, fontSize: 22, color: 'var(--red-700)', lineHeight: 1 }}>GHS {journeyFare}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>per seat</div>
                           </div>
                         </div>
 
-                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: j.notes ? 14 : 0 }}>
-                          <span style={{ fontSize: 12, padding: '4px 10px', background: 'var(--bg-tertiary)', borderRadius: 20, color: 'var(--text-secondary)' }}>
-                            👥 {j.bookedCount ?? 0} booked
-                          </span>
-                          <span style={{
-                            fontSize: 12, padding: '4px 10px', borderRadius: 20, fontWeight: 700,
-                            background: j.status === 'active' ? 'rgba(74,222,128,0.15)' : 'var(--accent-soft)',
-                            color: j.status === 'active' ? '#4ade80' : 'var(--accent)'
-                          }}>
-                            {j.status === 'active' ? '● Active' : '○ Scheduled'}
-                          </span>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <span style={{ fontSize: 12, padding: '4px 10px', background: 'var(--bg-tertiary)', borderRadius: 20, color: 'var(--text-secondary)', border: '1px solid var(--border-glass)' }}>
+                              👥 {j.bookedCount ?? 0} booked
+                            </span>
+                            <span style={{
+                              fontSize: 12, padding: '4px 10px', borderRadius: 20, fontWeight: 700,
+                              background: j.status === 'active' ? 'rgba(21,128,61,0.10)' : 'var(--accent-soft)',
+                              color: j.status === 'active' ? 'var(--success)' : 'var(--accent)',
+                              border: `1px solid ${j.status === 'active' ? 'rgba(21,128,61,0.2)' : 'var(--red-200)'}`,
+                            }}>
+                              {j.status === 'active' ? '● Live' : '○ Scheduled'}
+                            </span>
+                          </div>
+                          <span style={{ color: 'var(--accent)', fontWeight: 700, fontSize: 13 }}>Book now →</span>
                         </div>
 
                         {j.notes && (
-                          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 10, fontStyle: 'italic' }}>
+                          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 12, fontStyle: 'italic', borderTop: '1px solid var(--border-glass)', paddingTop: 10 }}>
                             📌 {j.notes}
                           </div>
                         )}
-
-                        <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'flex-end' }}>
-                          <span style={{ color: 'var(--accent)', fontWeight: 700, fontSize: 14 }}>Select this trip →</span>
-                        </div>
                       </div>
                     );
                   })}
@@ -553,6 +579,63 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                         <p className="text-sm text-muted mt-8" style={{ marginTop: 4 }}>Secure payment powered by Paystack</p>
                       </div>
 
+                      {/* ── Guest Booking Toggle ── */}
+                      <div style={{
+                        background: 'var(--red-50)', border: '1px solid var(--red-200)',
+                        borderRadius: 12, padding: '12px 16px', marginBottom: 14,
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 14 }}>👥 Book for a Guest</div>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                              You pay, ticket is issued in guest's name
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => { setIsGuestBooking(g => !g); setGuestName(''); setGuestPhone(''); }}
+                            style={{
+                              width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
+                              background: isGuestBooking ? 'var(--red-600)' : 'var(--red-200)',
+                              transition: 'background 0.2s', position: 'relative', flexShrink: 0,
+                            }}
+                          >
+                            <span style={{
+                              position: 'absolute', top: 2, left: isGuestBooking ? 22 : 2,
+                              width: 20, height: 20, borderRadius: '50%', background: '#fff',
+                              transition: 'left 0.2s', boxShadow: '0 1px 4px rgba(0,0,0,0.2)',
+                            }} />
+                          </button>
+                        </div>
+
+                        {isGuestBooking && (
+                          <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            <div className="form-group" style={{ marginBottom: 0 }}>
+                              <label className="form-label">Guest Full Name *</label>
+                              <input
+                                className="form-input"
+                                placeholder="e.g. Kwame Mensah"
+                                value={guestName}
+                                onChange={e => setGuestName(e.target.value)}
+                              />
+                            </div>
+                            <div className="form-group" style={{ marginBottom: 0 }}>
+                              <label className="form-label">Guest Phone Number *</label>
+                              <input
+                                className="form-input"
+                                type="tel"
+                                placeholder="e.g. 0241234567"
+                                value={guestPhone}
+                                onChange={e => setGuestPhone(e.target.value)}
+                              />
+                              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                                SMS confirmation will be sent to this number
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
                       <button
                         className="btn btn-primary w-full"
                         onClick={openPaystack}
@@ -564,26 +647,30 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                             ? 'Sold Out'
                             : !selectedSeat
                               ? '👆 Please Select a Seat Above'
-                              : `💳 Pay GHS ${fare} & Book Seat #${selectedSeat}`}
+                              : isGuestBooking
+                                ? `💳 Pay GHS ${fare} & Book Seat #${selectedSeat} for Guest`
+                                : `💳 Pay GHS ${fare} & Book Seat #${selectedSeat}`}
                       </button>
 
-                      <button
-                        className="btn btn-secondary w-full mt-8"
-                        onClick={() => {
-                          if (!selectedSeat) {
-                            setError('Please select a seat on the seat map first.');
-                            return;
-                          }
-                          setPaymentLoading(true);
-                          handleBookWithRef('DEMO_DEV_BYPASS');
-                        }}
-                        disabled={paymentLoading || !selectedSeat || busState.activeBus.seatsLeft === 0}
-                        style={{ fontSize: 13, padding: '10px 0' }}
-                      >
-                        {!selectedSeat
-                          ? 'Select Seat to Fast Book'
-                          : `⚡ Dev Mode: Fast Book Seat #${selectedSeat} (Skip Paystack)`}
-                      </button>
+                      {import.meta.env.DEV && (
+                        <button
+                          className="btn btn-secondary w-full mt-8"
+                          onClick={() => {
+                            if (!selectedSeat) {
+                              setError('Please select a seat on the seat map first.');
+                              return;
+                            }
+                            setPaymentLoading(true);
+                            handleBookWithRef('DEMO_DEV_BYPASS');
+                          }}
+                          disabled={paymentLoading || !selectedSeat || busState.activeBus.seatsLeft === 0}
+                          style={{ fontSize: 13, padding: '10px 0', opacity: 0.7 }}
+                        >
+                          {!selectedSeat
+                            ? 'Select Seat to Fast Book'
+                            : `⚡ Dev: Fast Book Seat #${selectedSeat}`}
+                        </button>
+                      )}
                     </>
                   ) : (
                     <div className="empty-state">
@@ -615,8 +702,9 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
       {cancelModalBooking && (() => {
         const hoursElapsed = (Date.now() - new Date(cancelModalBooking.createdAt).getTime()) / (1000 * 60 * 60);
         const isOver4Hours = hoursElapsed > 4;
-        const penaltyAmount = isOver4Hours ? 17.50 : 0;
-        const refundAmount = 70.00 - penaltyAmount;
+        const actualFare = cancelModalBooking.fare ?? fare;
+        const penaltyAmount = isOver4Hours ? Math.round(actualFare * 0.25 * 100) / 100 : 0;
+        const refundAmount = actualFare - penaltyAmount;
 
         return (
           <div className="modal-overlay" onClick={() => setCancelModalBooking(null)}>
@@ -641,7 +729,7 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                 </div>
                 <div className="flex justify-between text-sm">
                   <span>Original Fare Paid:</span>
-                  <strong>GHS 70.00</strong>
+                  <strong>GHS {actualFare.toFixed(2)}</strong>
                 </div>
                 <div className="flex justify-between text-sm" style={{ color: isOver4Hours ? 'var(--danger)' : '#4ade80' }}>
                   <span>Cancellation Fee ({isOver4Hours ? '25% Penalty' : 'Within 4h Grace Period'}):</span>
@@ -701,6 +789,7 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
       {/* Support Ticket Modal */}
       {ticketModalOpen && (
         <TicketModal
+          isOpen={ticketModalOpen}
           onClose={() => setTicketModalOpen(false)}
           onSubmit={handleSubmitTicket}
         />

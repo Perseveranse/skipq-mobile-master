@@ -61,14 +61,19 @@ export function SupportPage({ session }: { session: AuthSession }) {
       {/* Quick help cards */}
       <div className="stat-grid mb-24">
         {[
-          { icon: '📞', title: 'Call Centre', desc: '0800-SKIPQ (weekdays)' },
-          { icon: '💬', title: 'Live Chat', desc: 'Open a ticket below' },
-          { icon: '📧', title: 'Email', desc: 'support@skipq.app' },
+          { icon: '📞', title: 'Call Centre', desc: '0800-SKIPQ', sub: 'Weekdays · 8am – 6pm', color: 'var(--success-soft)', border: 'rgba(21,128,61,0.15)' },
+          { icon: '💬', title: 'Live Chat',   desc: 'Open a ticket below', sub: 'We reply within the hour', color: 'var(--info-soft)', border: 'rgba(29,78,216,0.15)' },
+          { icon: '📧', title: 'Email Us',    desc: 'support@skipq.app', sub: 'Response within 24h', color: 'var(--red-50)', border: 'var(--red-200)' },
         ].map(c => (
-          <div key={c.title} className="glass-card" style={{ textAlign: 'center', padding: '20px 16px' }}>
-            <div style={{ fontSize: 28, marginBottom: 8 }}>{c.icon}</div>
-            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{c.title}</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{c.desc}</div>
+          <div key={c.title} className="glass-card" style={{
+            textAlign: 'center', padding: '24px 16px',
+            background: c.color, borderColor: c.border,
+            cursor: 'default',
+          }}>
+            <div style={{ fontSize: 32, marginBottom: 10 }}>{c.icon}</div>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 3, color: 'var(--text-primary)' }}>{c.title}</div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 2 }}>{c.desc}</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.sub}</div>
           </div>
         ))}
       </div>
@@ -85,9 +90,9 @@ export function SupportPage({ session }: { session: AuthSession }) {
         ) : tickets.length === 0 ? (
           <div className="empty-state">
             <div className="empty-icon">🎧</div>
-            <h3>No Support Tickets</h3>
-            <p className="text-sm text-muted">Click "New Ticket" to contact our support team.</p>
-            <button className="btn btn-primary mt-16" onClick={() => setModalOpen(true)}>Create First Ticket</button>
+            <h3>No Tickets Yet</h3>
+            <p>Need help with a booking or have a question? Our friendly support team is here for you.</p>
+            <button className="btn btn-primary mt-16" onClick={() => setModalOpen(true)}>+ Open a Support Ticket</button>
           </div>
         ) : (
           <div className="flex flex-col gap-16">
@@ -116,7 +121,7 @@ export function SupportPage({ session }: { session: AuthSession }) {
                     fontSize: 14,
                     lineHeight: 1.6,
                     color: 'var(--text-secondary)',
-                    borderLeft: '3px solid var(--border-glass-strong)',
+                    borderLeft: '3px solid var(--red-300)',
                     marginBottom: t.adminNote ? 16 : 0
                   }}>
                     {t.message}

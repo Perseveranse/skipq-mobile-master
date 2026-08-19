@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import express, { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
+import { sendSms, bookingConfirmationSms, departureReminderSms } from "./lib/sms.js";
 
 dotenv.config();
 
@@ -264,6 +265,15 @@ async function ensureDatabaseSchema() {
   await ensureColumn("Booking", "journeyId", "TEXT");
 
   await ensureColumn("SystemState", "fare", "REAL NOT NULL DEFAULT 70");
+
+  // ── New feature columns ──
+  await ensureColumn("User", "ghanaCard", "TEXT");
+  await ensureColumn("User", "isRegistered", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn("Booking", "isGuestBooking", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn("Booking", "guestName", "TEXT");
+  await ensureColumn("Booking", "guestPhone", "TEXT");
+  await ensureColumn("Booking", "reminderSent", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn("Journey", "departedAt", "DATETIME");
 }
 
 async function seedDatabase() {
@@ -427,9 +437,9 @@ app.get("/health", async (_req: Request, res: Response) => {
   });
 });
 
+// ── Send OTP (phone-only; name collected separately for new users) ──
 app.post("/auth/send-otp", async (req: Request, res: Response) => {
   const phone = normalizePhone(req.body.phone);
-  const role = normalizeRole(req.body.role);
 
   if (phone.length < 9) {
     return sendError(res, 400, "Enter a valid phone number.");
@@ -439,85 +449,108 @@ app.post("/auth/send-otp", async (req: Request, res: Response) => {
 
   await prisma.otpCode.upsert({
     where: { phone },
-    update: {
-      code,
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
-    },
-    create: {
-      phone,
-      code,
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
-    },
+    update: { code, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
+    create: { phone, code, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
   });
 
   console.log(`OTP for ${phone}: ${code}`);
+  // Real SMS in production
+  await sendSms(phone, `Your SkipQ verification code is: ${code}. Valid for 5 minutes. Do not share.`);
 
   res.json({
     message: "OTP sent successfully.",
     phone,
-    role,
     ...(process.env.NODE_ENV !== "production" ? { code } : {}),
   });
 });
 
+// ── Verify OTP — returns needsRegistration for brand-new users ──
 app.post("/auth/verify-otp", async (req: Request, res: Response) => {
   const phone = normalizePhone(req.body.phone);
   const code = String(req.body.code ?? "").trim();
-  const role = normalizeRole(req.body.role);
 
   if (!phone || !code) {
     return sendError(res, 400, "Phone and OTP code are required.");
   }
 
-  const record = await prisma.otpCode.findUnique({
-    where: { phone },
-  });
-
-  if (!record) {
-    return sendError(res, 400, "Request a new OTP before verifying.");
-  }
-
+  const record = await prisma.otpCode.findUnique({ where: { phone } });
+  if (!record) return sendError(res, 400, "Request a new OTP before verifying.");
   if (record.expiresAt < new Date()) {
     await prisma.otpCode.delete({ where: { phone } });
     return sendError(res, 400, "OTP has expired. Request a new one.");
   }
+  if (record.code !== code) return sendError(res, 401, "Invalid OTP code.");
 
-  if (record.code !== code) {
-    return sendError(res, 401, "Invalid OTP code.");
+  await prisma.otpCode.delete({ where: { phone } });
+
+  // Check if user already exists with a completed registration
+  const existingUser = await prisma.$queryRaw<any[]>`SELECT * FROM "User" WHERE "phone" = ${phone} LIMIT 1`;
+  const dbUser = existingUser[0];
+
+  if (!dbUser) {
+    // Brand-new user — create a skeleton record; they must complete registration
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "User" ("id", "phone", "role", "isRegistered", "createdAt", "updatedAt") VALUES (?, ?, 'passenger', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      `usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, phone
+    );
+    return res.json({ message: "OTP verified.", phone, needsRegistration: true });
   }
-  const requestedRole = normalizeRole(req.body.role);
-  const nameInput = req.body?.name ? String(req.body.name).trim() : null;
 
-  const user = await prisma.user.upsert({
-    where: { phone },
-    update: {
-      role: requestedRole,
-      ...(nameInput ? { name: nameInput } : {}),
-    },
-    create: {
-      phone,
-      role: requestedRole,
-      name: nameInput,
-    },
-  });
+  const isRegistered = dbUser.isRegistered === 1 || dbUser.isRegistered === true;
+  if (!isRegistered) {
+    // Existing skeleton — still needs registration
+    return res.json({ message: "OTP verified.", phone, needsRegistration: true });
+  }
 
-  await prisma.otpCode.delete({
-    where: { phone },
-  });
-
-  const token = jwt.sign({ phone: user.phone, role: user.role, name: user.name }, jwtSecret, {
-    expiresIn: "7d",
-    subject: user.phone,
-  });
-
+  // Returning registered user — issue token immediately
+  const token = jwt.sign(
+    { phone: dbUser.phone, role: dbUser.role ?? 'passenger', name: dbUser.name },
+    jwtSecret, { expiresIn: "7d", subject: dbUser.phone }
+  );
   res.json({
     message: "OTP verified successfully.",
     token,
-    user: {
-      phone: user.phone,
-      role: user.role,
-      name: user.name,
-    },
+    needsRegistration: false,
+    user: { phone: dbUser.phone, role: dbUser.role ?? 'passenger', name: dbUser.name },
+  });
+});
+
+// ── Complete Registration (one-time: name + Ghana Card) ──
+app.post("/auth/complete-registration", async (req: Request, res: Response) => {
+  const phone = normalizePhone(req.body.phone);
+  const name = String(req.body.name ?? "").trim();
+  const ghanaCard = String(req.body.ghanaCard ?? "").trim().toUpperCase();
+
+  if (!phone) return sendError(res, 400, "Phone is required.");
+  if (!name)  return sendError(res, 400, "Full name is required.");
+  if (!ghanaCard) return sendError(res, 400, "Ghana Card number is required.");
+
+  // Simple Ghana Card format check: GHA-XXXXXXXXX-X
+  const ghanaCardPattern = /^GHA-[0-9A-Z]{9}-[0-9]$/i;
+  if (!ghanaCardPattern.test(ghanaCard)) {
+    return sendError(res, 400, "Invalid Ghana Card format. Expected: GHA-XXXXXXXXX-X");
+  }
+
+  const user = await prisma.$queryRaw<any[]>`SELECT * FROM "User" WHERE "phone" = ${phone} LIMIT 1`;
+  if (!user[0]) return sendError(res, 404, "User not found. Please request a new OTP.");
+
+  await prisma.$executeRawUnsafe(
+    `UPDATE "User" SET "name" = ?, "ghanaCard" = ?, "isRegistered" = 1, "updatedAt" = CURRENT_TIMESTAMP WHERE "phone" = ?`,
+    name, ghanaCard, phone
+  );
+
+  const updatedUser = await prisma.$queryRaw<any[]>`SELECT * FROM "User" WHERE "phone" = ${phone} LIMIT 1`;
+  const u = updatedUser[0];
+
+  const token = jwt.sign(
+    { phone: u.phone, role: u.role ?? 'passenger', name: u.name },
+    jwtSecret, { expiresIn: "7d", subject: u.phone }
+  );
+
+  res.json({
+    message: "Registration complete! Welcome to SkipQ.",
+    token,
+    user: { phone: u.phone, role: u.role ?? 'passenger', name: u.name },
   });
 });
 
@@ -587,97 +620,100 @@ app.post("/bookings", authenticateRequest, async (req: AuthenticatedRequest, res
     const sysState = await prisma.$queryRaw<Array<{fare: number}>>`SELECT fare FROM SystemState WHERE id = 1 LIMIT 1`;
     const fareGhs = sysState?.[0]?.fare ?? 70;
     const verified = await verifyPaystackPayment(paystackRef, fareGhs * 100);
-    if (!verified) {
-      return sendError(res, 402, 'Payment could not be verified. Please try again.');
-    }
+    if (!verified) return sendError(res, 402, 'Payment could not be verified. Please try again.');
   }
 
-  const phone = normalizePhone(req.body?.phone ?? req.user?.phone ?? "");
+  const bookerPhone = normalizePhone(req.user?.phone ?? "");
+  if (!bookerPhone) return sendError(res, 400, "Authentication required.");
 
-  if (!phone) {
-    return sendError(res, 400, "Phone number is required.");
-  }
+  // Guest booking fields
+  const isGuestBooking = req.body?.isGuestBooking === true || req.body?.isGuestBooking === 'true';
+  const guestName  = isGuestBooking ? String(req.body?.guestName  ?? "").trim() : null;
+  const guestPhone = isGuestBooking ? normalizePhone(req.body?.guestPhone ?? "") : null;
 
+  if (isGuestBooking && !guestName)  return sendError(res, 400, "Guest full name is required.");
+  if (isGuestBooking && !guestPhone) return sendError(res, 400, "Guest phone number is required.");
+
+  // For seat/duplicate checks, the booking phone is the booker's phone
+  const phone = bookerPhone;
   const reqJourneyId = req.body?.journeyId ? String(req.body.journeyId).trim() : null;
 
   let activeBus = null;
   if (reqJourneyId) {
-    activeBus = await prisma.bus.findFirst({
-      where: { journeyId: reqJourneyId, status: "ACTIVE" },
-      orderBy: { sortOrder: "asc" },
-    });
-    if (!activeBus) {
-      activeBus = await prisma.bus.findFirst({
-        where: { journeyId: reqJourneyId, status: "QUEUED" },
-        orderBy: { sortOrder: "asc" },
-      });
-    }
+    activeBus = await prisma.bus.findFirst({ where: { journeyId: reqJourneyId, status: "ACTIVE" }, orderBy: { sortOrder: "asc" } });
+    if (!activeBus) activeBus = await prisma.bus.findFirst({ where: { journeyId: reqJourneyId, status: "QUEUED" }, orderBy: { sortOrder: "asc" } });
   }
+  if (!activeBus) activeBus = await prisma.bus.findFirst({ where: { status: "ACTIVE" }, orderBy: { sortOrder: "asc" } });
+  if (!activeBus) return sendError(res, 404, "No active or queued bus is available for this journey.");
+  if (activeBus.seatsLeft <= 0) return sendError(res, 400, "This bus has no seats left.");
 
-  if (!activeBus) {
-    activeBus = await prisma.bus.findFirst({
-      where: { status: "ACTIVE" },
-      orderBy: { sortOrder: "asc" },
-    });
-  }
-
-  if (!activeBus) {
-    return sendError(res, 404, "No active or queued bus is available for this journey.");
-  }
-
-  if (activeBus.seatsLeft <= 0) {
-    return sendError(res, 400, "This bus has no seats left.");
-  }
-
-  const existingBooking = await prisma.booking.findFirst({
-    where: {
-      phone,
-      busId: activeBus.id,
-    },
-  });
-
-  if (existingBooking) {
-    return sendError(res, 409, "You already have a booking for this bus.");
-  }
+  const existingBooking = await prisma.booking.findFirst({ where: { phone, busId: activeBus.id } });
+  if (existingBooking) return sendError(res, 409, "You already have a booking for this bus.");
 
   const seatNumber = req.body?.seatNumber ? Number(req.body.seatNumber) : null;
-  if (!seatNumber) {
-    return sendError(res, 400, "Please select a seat number on the seat map before booking.");
-  }
+  if (!seatNumber) return sendError(res, 400, "Please select a seat number on the seat map before booking.");
 
-  await prisma.$transaction([
-    prisma.booking.create({
-      data: {
-        phone,
-        busId: activeBus.id,
-        journeyId: req.body?.journeyId ? String(req.body.journeyId).trim() : null,
-        status: "confirmed",
-        paymentStatus: "paid",
-        seatNumber,
-        notes: "Booked via SkipQ app",
-      },
-    }),
-    prisma.bus.update({
-      where: { id: activeBus.id },
-      data: {
-        seatsLeft: activeBus.seatsLeft - 1,
-      },
-    }),
-    prisma.systemState.update({
+  const bookingNote = isGuestBooking
+    ? `Guest booking for ${guestName} (${guestPhone}) by ${phone}`
+    : "Booked via SkipQ app";
+
+  // Create booking
+  const newBooking = await prisma.$transaction(async (tx) => {
+    const booking = await tx.$executeRawUnsafe(
+      `INSERT INTO "Booking" ("id", "phone", "busId", "journeyId", "status", "paymentStatus", "seatNumber", "notes", "isGuestBooking", "guestName", "guestPhone", "reminderSent", "createdAt", "updatedAt")
+       VALUES (?, ?, ?, ?, 'confirmed', 'paid', ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      `bk_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,
+      phone, activeBus.id, reqJourneyId, seatNumber, bookingNote,
+      isGuestBooking ? 1 : 0, guestName ?? null, guestPhone ?? null
+    );
+    await tx.bus.update({ where: { id: activeBus.id }, data: { seatsLeft: activeBus.seatsLeft - 1 } });
+    await tx.systemState.update({
       where: { id: 1 },
-      data: {
-        agentMessage: `Passenger ${phone} booked a seat on ${activeBus.name}.`,
+      data: { agentMessage: isGuestBooking
+        ? `Guest booking: ${guestName} (seat #${seatNumber}) on ${activeBus.name} — booked by ${phone}.`
+        : `Passenger ${phone} booked seat #${seatNumber} on ${activeBus.name}.`
       },
-    }),
-  ]);
+    });
+    return booking;
+  });
 
-  // Update user name if provided
-  const name = req.body?.name ? String(req.body.name).trim() : null;
-  if (name) {
-    await prisma.user.update({
-      where: { phone },
-      data: { name },
-    }).catch(() => {});
+  // Fetch the created booking to get its ID for SMS
+  const createdBookingRows = await prisma.$queryRawUnsafe<any[]>(
+    `SELECT * FROM "Booking" WHERE "phone" = ? AND "busId" = ? ORDER BY "createdAt" DESC LIMIT 1`,
+    phone, activeBus.id
+  ).catch(() => []);
+  const createdBooking = createdBookingRows[0];
+
+  // Fetch journey details for SMS
+  const journey = reqJourneyId
+    ? await prisma.journey.findUnique({ where: { id: reqJourneyId } }).catch(() => null)
+    : null;
+
+  const origin = journey?.origin ?? 'Koforidua';
+  const destination = journey?.destination ?? 'Accra';
+  const deptTime = journey?.departureTime
+    ? new Date(journey.departureTime).toLocaleString('en-GH', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : 'As scheduled';
+
+  // SMS confirmation
+  const bookerUser = await prisma.$queryRaw<any[]>`SELECT name FROM "User" WHERE "phone" = ${phone} LIMIT 1`;
+  const passengerName = bookerUser[0]?.name ?? phone;
+
+  const smsText = bookingConfirmationSms({
+    passengerName,
+    origin, destination, seatNumber,
+    departureTime: deptTime,
+    bookingId: createdBooking?.id ?? `BK${Date.now()}`,
+    isGuest: isGuestBooking,
+    guestName: guestName ?? undefined,
+  });
+
+  // Send to guest phone if guest booking, otherwise to booker
+  const smsRecipient = isGuestBooking && guestPhone ? guestPhone : phone;
+  await sendSms(smsRecipient, smsText);
+  // Also notify the booker if it's a guest booking
+  if (isGuestBooking && guestPhone && guestPhone !== phone) {
+    await sendSms(phone, `SkipQ: Your guest booking for ${guestName} (Seat #${seatNumber}, ${origin}→${destination}) is confirmed! Ref: ${(createdBooking?.id ?? '').slice(-8).toUpperCase()}`);
   }
 
   res.status(201).json(await getBusState());
@@ -1560,6 +1596,31 @@ app.post("/agent/journeys/:id/activate-next", authenticateRequest, authorizeRole
   res.json({ ok: true, buses });
 });
 
+// --- Agent: Mark journey as departed ---
+app.post("/agent/journeys/:id/depart", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
+  const journeyId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const journey = await prisma.journey.findUnique({ where: { id: journeyId } });
+  if (!journey) return sendError(res, 404, "Journey not found.");
+  if ((journey as any).departedAt) return sendError(res, 409, "Journey already marked as departed.");
+
+  await prisma.$executeRawUnsafe(
+    `UPDATE "Journey" SET "status" = 'departed', "departedAt" = CURRENT_TIMESTAMP, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ?`,
+    journeyId
+  );
+
+  // Mark all confirmed bookings on this journey's active buses as 'boarded'
+  const activeBuses = await prisma.$queryRaw<any[]>`SELECT id FROM "Bus" WHERE "journeyId" = ${journeyId} AND "status" = 'ACTIVE'`;
+  for (const bus of activeBuses) {
+    await prisma.booking.updateMany({
+      where: { busId: bus.id, status: 'confirmed' },
+      data: { status: 'boarded' },
+    });
+  }
+
+  const updatedJourney = await prisma.journey.findUnique({ where: { id: journeyId } });
+  res.json({ ok: true, journey: updatedJourney });
+});
+
 // --- Agent: Get bus manifest + standby list ---
 app.get("/agent/buses/:id/manifest", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
   const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
@@ -1860,6 +1921,51 @@ ensureDatabaseSchema()
     app.listen(port, "0.0.0.0", () => {
       console.log(`SkipQ backend running on http://localhost:${port}`);
     });
+
+    // ── 2-Hour Departure Reminder Scheduler (checks every 5 minutes) ──
+    setInterval(async () => {
+      try {
+        const now = new Date();
+        const windowStart = new Date(now.getTime() + 115 * 60 * 1000); // 1h 55m from now
+        const windowEnd   = new Date(now.getTime() + 125 * 60 * 1000); // 2h 05m from now
+
+        const upcomingJourneys = await prisma.$queryRawUnsafe<any[]>(
+          `SELECT * FROM "Journey" WHERE "status" = 'scheduled'
+           AND "departureTime" >= ? AND "departureTime" <= ?`,
+          windowStart.toISOString(), windowEnd.toISOString()
+        );
+
+        for (const journey of upcomingJourneys) {
+          const bookings = await prisma.$queryRawUnsafe<any[]>(
+            `SELECT * FROM "Booking" WHERE "journeyId" = ? AND "status" = 'confirmed' AND ("reminderSent" = 0 OR "reminderSent" IS NULL)`,
+            journey.id
+          );
+
+          const deptTime = new Date(journey.departureTime).toLocaleString('en-GH', {
+            weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+          });
+
+          for (const booking of bookings) {
+            // Send to guest phone if guest booking, otherwise to booker
+            const recipient = (booking.isGuestBooking && booking.guestPhone) ? booking.guestPhone : booking.phone;
+            const smsText = departureReminderSms({
+              origin: journey.origin,
+              destination: journey.destination,
+              seatNumber: booking.seatNumber,
+              departureTime: deptTime,
+            });
+            await sendSms(recipient, smsText);
+            await prisma.$executeRawUnsafe(
+              `UPDATE "Booking" SET "reminderSent" = 1, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ?`,
+              [booking.id]
+            );
+            console.log(`[Reminder] Sent 2hr reminder to ${recipient} for journey ${journey.id}`);
+          }
+        }
+      } catch (err) {
+        console.error('[Reminder] Scheduler error:', err);
+      }
+    }, 5 * 60 * 1000); // every 5 minutes
   })
   .catch((error) => {
     console.error("Failed to start SkipQ backend", error);
