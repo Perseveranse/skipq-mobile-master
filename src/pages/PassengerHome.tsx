@@ -5,7 +5,7 @@ import { BookingTicket } from '../components/BookingTicket';
 import { SeatMap } from '../components/SeatMap';
 import { TicketModal } from '../components/TicketModal';
 
-const PAYSTACK_PUBLIC_KEY = 'pk_test_REPLACE_WITH_YOUR_KEY';
+const PAYSTACK_PUBLIC_KEY = 'pk_test_b33eb9f01bcc03073221301c86d2127e87f9fed1';
 
 type PassengerHomeProps = {
   session: AuthSession;
