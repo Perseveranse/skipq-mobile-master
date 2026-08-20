@@ -6,7 +6,9 @@ prisma/*.db-journal
 *.db
 *.db-journal
 .env
-.env.*
+.env.local
+.env.development
+.env.production
 .expo/
 .gemini/
 .vscode/
