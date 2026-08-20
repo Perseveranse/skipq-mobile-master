@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import express, { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { sendSms, bookingConfirmationSms, departureReminderSms } from "./lib/sms.js";
+import { verifyGhanaCardWithSmileID } from "./lib/smileIdentity.js";
 
 dotenv.config();
 
@@ -548,6 +549,20 @@ app.post("/auth/complete-registration", async (req: Request, res: Response) => {
       res, 409,
       "This Ghana Card is already linked to another SkipQ account. " +
       "If this is your card, please contact support at support@skipq.app."
+    );
+  }
+
+  // Live Smile ID (Enhanced KYC / NIA cross-check)
+  const smileResult = await verifyGhanaCardWithSmileID({
+    idNumber: ghanaCard,
+    fullName: name,
+    phone,
+  });
+
+  if (!smileResult.verified) {
+    return sendError(
+      res, 400,
+      smileResult.message || "Ghana Card verification failed. Please check that your name matches your card details."
     );
   }
 
