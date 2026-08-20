@@ -408,6 +408,16 @@ async function getBusState(journeyId?: string): Promise<BusState> {
     orderBy: { createdAt: "desc" },
   });
 
+  // Calculate route-specific fare if available
+  let routeFare = (systemState as any).fare ?? 70;
+  const targetJourneyId = journeyId || activeBus.journeyId;
+  if (targetJourneyId) {
+    const journey = await prisma.journey.findUnique({ where: { id: targetJourneyId } }).catch(() => null);
+    if (journey?.fare) {
+      routeFare = journey.fare;
+    }
+  }
+
   return {
     activeBus: {
       id: activeBus.id,
@@ -429,7 +439,7 @@ async function getBusState(journeyId?: string): Promise<BusState> {
     })),
     agentMessage: systemState.agentMessage,
     agentNote: systemState.agentNote,
-    fare: (systemState as any).fare ?? 70,
+    fare: routeFare,
     pendingRegistrations: pendingRegistrations.map((registration) => ({
       id: registration.id,
       type: registration.type as "vehicle" | "driver",
@@ -750,7 +760,12 @@ app.post("/bookings", authenticateRequest, async (req: AuthenticatedRequest, res
   const paystackRef = req.body?.paystackRef ? String(req.body.paystackRef).trim() : null;
   if (process.env.PAYSTACK_SECRET_KEY && paystackRef) {
     const sysState = await prisma.$queryRaw<Array<{fare: number}>>`SELECT fare FROM SystemState WHERE id = 1 LIMIT 1`;
-    const fareGhs = sysState?.[0]?.fare ?? 70;
+    let fareGhs = sysState?.[0]?.fare ?? 70;
+    const reqJourneyId = req.body?.journeyId ? String(req.body.journeyId).trim() : null;
+    if (reqJourneyId) {
+      const journey = await prisma.journey.findUnique({ where: { id: reqJourneyId } }).catch(() => null);
+      if (journey?.fare) fareGhs = journey.fare;
+    }
     const verified = await verifyPaystackPayment(paystackRef, fareGhs * 100);
     if (!verified) return sendError(res, 402, 'Payment could not be verified. Please try again.');
   }

@@ -51,14 +51,24 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
       ]);
       if (busRes.activeBus !== undefined) {
         setBusState(busRes);
-        if (busRes.fare) setFare(busRes.fare);
       }
       if (bookingsRes.bookings) setBookings(bookingsRes.bookings);
       if (journeysRes.journeys) setJourneys(journeysRes.journeys);
       if (journeysRes.globalFare) {
         setGlobalFare(journeysRes.globalFare);
+      }
+
+      // Prioritize route-specific journey fare
+      if (selectedJourney) {
+        const latestJourney = journeysRes.journeys?.find((j: any) => j.id === selectedJourney.id);
+        const resolvedFare = latestJourney?.fare ?? selectedJourney.fare ?? busRes?.fare ?? journeysRes?.globalFare ?? 70;
+        setFare(resolvedFare);
+      } else if (busRes?.fare) {
+        setFare(busRes.fare);
+      } else if (journeysRes?.globalFare) {
         setFare(journeysRes.globalFare);
       }
+
       setJourneysLoading(false);
     } catch (err: any) {
       // silent on background refresh
