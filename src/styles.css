@@ -5,58 +5,58 @@
 :root {
   color-scheme: light;
 
-  /* ── Red Scale ── */
-  --red-950: #450a0a;
-  --red-900: #7f1d1d;
-  --red-800: #991b1b;
-  --red-700: #b91c1c;
-  --red-600: #dc2626;
-  --red-500: #ef4444;
-  --red-400: #f87171;
-  --red-300: #fca5a5;
-  --red-200: #fecaca;
-  --red-100: #fee2e2;
-  --red-50:  #fef2f2;
+  /* ── Deep SkipQ Brand Red Scale (Matched to Logo) ── */
+  --red-950: #2d0606;
+  --red-900: #5c0d0d;
+  --red-800: #7a1212;
+  --red-700: #991616;
+  --red-600: #b91c1c;
+  --red-500: #cf2222;
+  --red-400: #e04848;
+  --red-300: #f08383;
+  --red-200: #f7baba;
+  --red-100: #fce1e1;
+  --red-50:  #fdf2f2;
 
-  /* ── Yellow accent (very limited) ── */
-  --yellow-400: #facc15;
-  --yellow-50:  #fefce8;
+  /* ── Yellow accent (Warm Gold) ── */
+  --yellow-400: #f59e0b;
+  --yellow-50:  #fffbeb;
   --yellow-text:#78350f;
 
-  /* ── Semantic ── */
-  --accent:       var(--red-600);
-  --accent-hover: var(--red-700);
-  --accent-deep:  var(--red-800);
-  --accent-soft:  var(--red-50);
-  --accent-light: var(--red-100);
+  /* ── Semantic Colors ── */
+  --accent:       #b91c1c;
+  --accent-hover: #991616;
+  --accent-deep:  #7a1212;
+  --accent-soft:  rgba(185, 28, 28, 0.08);
+  --accent-light: #fce1e1;
 
   --success:      #15803d;
   --success-soft: #f0fdf4;
-  --danger:       var(--red-600);
-  --danger-soft:  var(--red-50);
+  --danger:       #b91c1c;
+  --danger-soft:  #fdf2f2;
   --warning:      #d97706;
-  --warning-soft: var(--yellow-50);
+  --warning-soft: #fffbeb;
   --info:         #1d4ed8;
   --info-soft:    #eff6ff;
 
-  /* ── App Colours ── */
-  --bg-app:          linear-gradient(135deg, #fff5f5 0%, #fee2e2 50%, #fca5a5 100%);
+  /* ── App Backgrounds (Crisp & Premium Contrast) ── */
+  --bg-app:          #f3f5f8;
   --bg-card:         #ffffff;
-  --bg-tertiary:     #f8f9fa;
-  --bg-sidebar:      var(--red-900);
-  --bg-sidebar-hover: rgba(255,255,255,0.10);
-  --bg-sidebar-active: rgba(255,255,255,0.18);
+  --bg-tertiary:     #f8fafc;
+  --bg-sidebar:      #ffffff;
+  --bg-sidebar-hover: rgba(185, 28, 28, 0.06);
+  --bg-sidebar-active: rgba(185, 28, 28, 0.12);
 
   /* ── Borders ── */
-  --border:              var(--red-100);
-  --border-strong:       var(--red-200);
-  --border-card:         rgba(220,38,38,0.12);
-  --border-glass:        rgba(220,38,38,0.10);
-  --border-glass-strong: rgba(220,38,38,0.22);
+  --border:              #e2e8f0;
+  --border-strong:       #cbd5e1;
+  --border-card:         rgba(0, 0, 0, 0.06);
+  --border-glass:        rgba(185, 28, 28, 0.12);
+  --border-glass-strong: rgba(185, 28, 28, 0.24);
 
   /* ── Text ── */
   --text-primary:   #0f172a;
-  --text-secondary: #1e293b;
+  --text-secondary: #334155;
   --text-muted:     #64748b;
   --text-light:     #94a3b8;
 
