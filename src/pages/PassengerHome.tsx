@@ -413,8 +413,8 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                 {['All', 'Accra', 'Kumasi', 'Koforidua', 'Takoradi', 'Ho', 'Cape Coast'].map(city => (
                   <button
                     key={city}
-                    className={`badge ${activeCityFilter === city ? 'badge-danger' : 'badge-neutral'}`}
-                    style={{ cursor: 'pointer', padding: '6px 14px', fontSize: 13, fontWeight: activeCityFilter === city ? 800 : 500 }}
+                    className={`badge ${activeCityFilter === city ? 'badge-warning' : 'badge-neutral'}`}
+                    style={{ cursor: 'pointer', padding: '6px 14px', fontSize: 13 }}
                     onClick={() => setActiveCityFilter(city)}
                   >
                     {city === 'All' ? '🌐 All Cities' : `📍 ${city}`}
