@@ -1,19 +1,27 @@
 import { spawn } from 'child_process';
+import process from 'process';
 
-console.log('🚀 Starting SkipQ Backend (port 5000) & Frontend (port 3000)...');
+console.log('🚀 Starting SkipQ Backend (http://localhost:5000) & Web App (http://localhost:3000)...');
 
-const backend = spawn('npx', ['tsx', 'src/server.ts'], {
+const isWin = process.platform === 'win32';
+const npxCmd = isWin ? 'npx.cmd' : 'npx';
+
+const backend = spawn(npxCmd, ['tsx', 'src/server.ts'], {
   stdio: 'inherit',
-  shell: true,
+  shell: false,
 });
 
-const frontend = spawn('npx', ['vite', '--port', '3000'], {
+const frontend = spawn(npxCmd, ['vite', '--port', '3000'], {
   stdio: 'inherit',
-  shell: true,
+  shell: false,
 });
 
-process.on('SIGINT', () => {
-  backend.kill();
-  frontend.kill();
+const cleanup = () => {
+  try { backend.kill(); } catch (_) {}
+  try { frontend.kill(); } catch (_) {}
   process.exit();
-});
+};
+
+process.on('SIGINT', cleanup);
+process.on('SIGTERM', cleanup);
+process.on('exit', cleanup);
