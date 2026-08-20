@@ -51,11 +51,13 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
   const [editFareJourneyModal, setEditFareJourneyModal] = useState<any | null>(null);
   const [newFareInput, setNewFareInput] = useState<string>('');
 
-  // ── Move Car / Reassign Passenger State ──
+  // ── Move Passenger / Seat Swap State ──
   const [transferModalBooking, setTransferModalBooking] = useState<any | null>(null);
+  const [transferMode, setTransferMode] = useState<'transfer' | 'swap'>('transfer');
   const [targetBusId, setTargetBusId] = useState<string>('');
   const [targetSeatNumber, setTargetSeatNumber] = useState<string>('');
-  const [transferReason, setTransferReason] = useState<string>('Unconfirmed by agent');
+  const [swapPartnerBookingId, setSwapPartnerBookingId] = useState<string>('');
+  const [transferReason, setTransferReason] = useState<string>('Unconfirmed by field agent (No-show / ready passenger swap)');
   const [transferLoading, setTransferLoading] = useState<boolean>(false);
 
   const tabs = [
@@ -279,24 +281,39 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
 
   const handleTransferBooking = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!transferModalBooking || !targetBusId) return;
+    if (!transferModalBooking) return;
     setTransferLoading(true);
     setError('');
     try {
-      const res = await requestJson<any>(`/admin/bookings/${transferModalBooking.id}/move`, {
-        method: 'POST',
-        body: JSON.stringify({
-          targetBusId: Number(targetBusId),
-          targetSeatNumber: targetSeatNumber ? Number(targetSeatNumber) : undefined,
-          reason: transferReason,
-        }),
-      });
-      flashSuccess(res.message || 'Passenger successfully moved to new vehicle!');
+      if (transferMode === 'swap') {
+        if (!swapPartnerBookingId) throw new Error('Please select a passenger to swap seats with.');
+        const res = await requestJson<any>('/admin/bookings/swap', {
+          method: 'POST',
+          body: JSON.stringify({
+            bookingAId: transferModalBooking.id,
+            bookingBId: swapPartnerBookingId,
+            reason: transferReason,
+          }),
+        });
+        flashSuccess(res.message || 'Seats swapped successfully!');
+      } else {
+        if (!targetBusId) throw new Error('Please select a target vehicle.');
+        const res = await requestJson<any>(`/admin/bookings/${transferModalBooking.id}/move`, {
+          method: 'POST',
+          body: JSON.stringify({
+            targetBusId: Number(targetBusId),
+            targetSeatNumber: targetSeatNumber ? Number(targetSeatNumber) : undefined,
+            reason: transferReason,
+          }),
+        });
+        flashSuccess(res.message || 'Passenger successfully moved to new vehicle!');
+      }
       setTransferModalBooking(null);
       setTargetSeatNumber('');
+      setSwapPartnerBookingId('');
       fetchData();
     } catch (err: any) {
-      setError(err.message || 'Failed to move passenger');
+      setError(err.message || 'Failed to complete passenger update');
     } finally {
       setTransferLoading(false);
     }
@@ -587,9 +604,10 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
                 searchKeys={['phone', 'status', 'paymentStatus']}
                 onRowAction={(b) => {
                   setTransferModalBooking(b);
+                  setTransferMode('transfer');
                   if (buses.length > 0) setTargetBusId(String(buses[0].id));
                 }}
-                actionLabel="🔁 Move Car"
+                actionLabel="🔁 Move Passenger"
                 actionVariant="btn-secondary btn-sm"
               />
             </div>
@@ -921,62 +939,125 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
         </div>
       )}
 
-      {/* Super Admin Move Car & Reassign Seat Modal */}
+      {/* Super Admin Move Passenger & Seat Swap Modal */}
       {transferModalBooking && (
         <div className="modal-overlay" onClick={() => setTransferModalBooking(null)}>
-          <div className="modal" style={{ maxWidth: 500 }} onClick={e => e.stopPropagation()}>
+          <div className="modal" style={{ maxWidth: 540 }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>🔁 Move Passenger to Another Car</h2>
+              <h2>🔁 Move Passenger / Swap Seats</h2>
               <button className="modal-close" onClick={() => setTransferModalBooking(null)}>✕</button>
+            </div>
+
+            {/* Mode Switcher */}
+            <div style={{ display: 'flex', gap: 8, background: 'var(--red-900)', padding: 4, borderRadius: 10, marginBottom: 16 }}>
+              <button
+                type="button"
+                style={{
+                  flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer',
+                  background: transferMode === 'transfer' ? '#ffffff' : 'transparent',
+                  color: transferMode === 'transfer' ? 'var(--red-900)' : '#ffffff',
+                }}
+                onClick={() => setTransferMode('transfer')}
+              >
+                🚐 Move to Another Vehicle / Open Seat
+              </button>
+              <button
+                type="button"
+                style={{
+                  flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer',
+                  background: transferMode === 'swap' ? '#ffffff' : 'transparent',
+                  color: transferMode === 'swap' ? 'var(--red-900)' : '#ffffff',
+                }}
+                onClick={() => setTransferMode('swap')}
+              >
+                ⇄ Swap Seats with Ready Passenger
+              </button>
             </div>
 
             <div style={{ background: 'var(--accent-soft)', border: '1px solid rgba(185,28,28,0.18)', borderRadius: 10, padding: '12px 14px', marginBottom: 18 }}>
               <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--text-primary)' }}>
-                Passenger: {transferModalBooking.phone}
+                Passenger A: {transferModalBooking.phone}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                Currently on <strong>Bus #{transferModalBooking.busId}</strong> · Seat <strong>#{transferModalBooking.seatNumber || 'Unassigned'}</strong>
+                Currently assigned to <strong>Bus #{transferModalBooking.busId}</strong> · Seat <strong>#{transferModalBooking.seatNumber || 'Unassigned'}</strong> · Status: <span style={{ textTransform: 'uppercase', fontWeight: 700 }}>{transferModalBooking.status}</span>
               </div>
             </div>
 
             <form onSubmit={handleTransferBooking}>
-              <div className="form-group mb-16">
-                <label className="form-label">Target Vehicle / Bus *</label>
-                <select
-                  className="form-input"
-                  value={targetBusId}
-                  onChange={e => setTargetBusId(e.target.value)}
-                  required
-                >
-                  <option value="">Select destination vehicle...</option>
-                  {buses.map(b => (
-                    <option key={b.id} value={b.id} disabled={b.seatsLeft <= 0 && b.id !== transferModalBooking.busId}>
-                      {b.name} ({b.carNumber || 'No plate'}) · {b.seatsLeft} seats left · [{b.status}]
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {transferMode === 'transfer' ? (
+                <>
+                  <div className="form-group mb-16">
+                    <label className="form-label">Target Vehicle / Bus *</label>
+                    <select
+                      className="form-input"
+                      value={targetBusId}
+                      onChange={e => setTargetBusId(e.target.value)}
+                      required
+                    >
+                      <option value="">Select destination vehicle...</option>
+                      {buses.map(b => (
+                        <option key={b.id} value={b.id} disabled={b.seatsLeft <= 0 && b.id !== transferModalBooking.busId}>
+                          {b.name} ({b.carNumber || 'No plate'}) · {b.seatsLeft} seats left · [{b.status}]
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="form-group mb-16">
-                <label className="form-label">Target Seat Number (Optional — leave blank for auto-assignment)</label>
-                <input
-                  type="number"
-                  min="1"
-                  className="form-input"
-                  placeholder="e.g. 5 (or leave blank to auto-pick next empty seat)"
-                  value={targetSeatNumber}
-                  onChange={e => setTargetSeatNumber(e.target.value)}
-                />
-              </div>
+                  <div className="form-group mb-16">
+                    <label className="form-label">Target Seat Number (Optional — leave blank for auto-assignment)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      className="form-input"
+                      placeholder="e.g. 5 (or leave blank to auto-pick next empty seat)"
+                      value={targetSeatNumber}
+                      onChange={e => setTargetSeatNumber(e.target.value)}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="form-group mb-16">
+                    <label className="form-label">Select Passenger B to Swap Seats With *</label>
+                    <select
+                      className="form-input"
+                      value={swapPartnerBookingId}
+                      onChange={e => setSwapPartnerBookingId(e.target.value)}
+                      required
+                    >
+                      <option value="">Choose a passenger / seat to swap with...</option>
+                      {bookings
+                        .filter(b => b.id !== transferModalBooking.id && b.status !== 'cancelled')
+                        .map(b => (
+                          <option key={b.id} value={b.id}>
+                            {b.phone} (Bus #{b.busId}, Seat #{b.seatNumber || 'TBA'}) — [{b.status.toUpperCase()}]
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  {swapPartnerBookingId && (() => {
+                    const partner = bookings.find(b => b.id === swapPartnerBookingId);
+                    if (!partner) return null;
+                    return (
+                      <div style={{ background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13, color: '#166534' }}>
+                        <strong>⇄ Swap Preview:</strong><br />
+                        • <strong>{transferModalBooking.phone}</strong> takes Bus #{partner.busId} (Seat #{partner.seatNumber || 'TBA'})<br />
+                        • <strong>{partner.phone}</strong> takes Bus #{transferModalBooking.busId} (Seat #{transferModalBooking.seatNumber || 'TBA'})
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
 
               <div className="form-group mb-20">
-                <label className="form-label">Reason for Reassignment</label>
+                <label className="form-label">Reason / Notes</label>
                 <select
                   className="form-input"
                   value={transferReason}
                   onChange={e => setTransferReason(e.target.value)}
                 >
-                  <option value="Unconfirmed by field agent">Unconfirmed by field agent (No-show / seat reallocation)</option>
+                  <option value="Passenger unconfirmed / not present (swapped with ready passenger)">Passenger unconfirmed / not present (swapped with ready passenger)</option>
                   <option value="Passenger requested vehicle change">Passenger requested vehicle change</option>
                   <option value="Vehicle breakdown / Fleet maintenance">Vehicle breakdown / Fleet maintenance</option>
                   <option value="Administrative rebalancing">Administrative rebalancing</option>
@@ -987,8 +1068,12 @@ export function AdminPanel({ session, initialTab = 'overview' }: { session: Auth
                 <button type="button" className="btn btn-ghost" onClick={() => setTransferModalBooking(null)} disabled={transferLoading}>
                   ✕ Cancel
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={transferLoading || !targetBusId}>
-                  {transferLoading ? 'Moving passenger...' : '🔁 Confirm Move Car'}
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={transferLoading || (transferMode === 'transfer' ? !targetBusId : !swapPartnerBookingId)}
+                >
+                  {transferLoading ? 'Processing...' : transferMode === 'swap' ? '⇄ Confirm Seat Swap' : '🔁 Confirm Move Passenger'}
                 </button>
               </div>
             </form>

@@ -1925,6 +1925,93 @@ app.post("/admin/bookings/:id/move", authenticateRequest, authorizeRoles(["super
   });
 });
 
+// --- Super Admin: Swap seats between two passengers ---
+app.post("/admin/bookings/swap", authenticateRequest, authorizeRoles(["super_admin", "agent"]), async (req: AuthenticatedRequest, res: Response) => {
+  const bookingAId = req.body?.bookingAId ? String(req.body.bookingAId).trim() : null;
+  const bookingBId = req.body?.bookingBId ? String(req.body.bookingBId).trim() : null;
+  const reason = req.body?.reason ? String(req.body.reason).trim() : "Seat swap by Admin (No-show / ready passenger swap)";
+
+  if (!bookingAId || !bookingBId) {
+    return sendError(res, 400, "Both Booking A and Booking B IDs are required for a seat swap.");
+  }
+  if (bookingAId === bookingBId) {
+    return sendError(res, 400, "Cannot swap a booking with itself.");
+  }
+
+  const [bookingA, bookingB] = await Promise.all([
+    prisma.booking.findUnique({ where: { id: bookingAId } }),
+    prisma.booking.findUnique({ where: { id: bookingBId } }),
+  ]);
+
+  if (!bookingA || !bookingB) {
+    return sendError(res, 404, "One or both bookings could not be found.");
+  }
+
+  const busA = await prisma.bus.findUnique({ where: { id: bookingA.busId } });
+  const busB = await prisma.bus.findUnique({ where: { id: bookingB.busId } });
+
+  // Swap target values
+  const newBusForA = bookingB.busId;
+  const newSeatForA = bookingB.seatNumber;
+  const newJourneyForA = bookingB.journeyId;
+
+  const newBusForB = bookingA.busId;
+  const newSeatForB = bookingA.seatNumber;
+  const newJourneyForB = bookingA.journeyId;
+
+  await prisma.$transaction(async (tx) => {
+    // 1. Swap booking A
+    await tx.booking.update({
+      where: { id: bookingAId },
+      data: {
+        busId: newBusForA,
+        seatNumber: newSeatForA,
+        journeyId: newJourneyForA,
+        notes: `${bookingA.notes ? bookingA.notes + ' | ' : ''}Swapped seat with ${bookingB.phone} (${reason})`,
+      },
+    });
+
+    // 2. Swap booking B
+    await tx.booking.update({
+      where: { id: bookingBId },
+      data: {
+        busId: newBusForB,
+        seatNumber: newSeatForB,
+        journeyId: newJourneyForB,
+        notes: `${bookingB.notes ? bookingB.notes + ' | ' : ''}Swapped seat with ${bookingA.phone} (${reason})`,
+      },
+    });
+
+    // 3. Update system announcement
+    await tx.systemState.update({
+      where: { id: 1 },
+      data: {
+        agentMessage: `Admin swapped seats: ${bookingA.phone} (now ${busB?.name || 'Bus'} Seat #${newSeatForA}) ⇄ ${bookingB.phone} (now ${busA?.name || 'Bus'} Seat #${newSeatForB}).`,
+      },
+    });
+  });
+
+  // Notify both passengers via SMS
+  const phoneA = bookingA.isGuestBooking && bookingA.guestPhone ? bookingA.guestPhone : bookingA.phone;
+  const phoneB = bookingB.isGuestBooking && bookingB.guestPhone ? bookingB.guestPhone : bookingB.phone;
+
+  await Promise.all([
+    sendSms(
+      phoneA,
+      `SkipQ Notice: Your seat has been reassigned to ${busB?.name || 'Vehicle'} (Seat #${newSeatForA}). Safe travels!`
+    ),
+    sendSms(
+      phoneB,
+      `SkipQ Notice: Your seat has been reassigned to ${busA?.name || 'Vehicle'} (Seat #${newSeatForB}). Safe travels!`
+    ),
+  ]);
+
+  res.json({
+    ok: true,
+    message: `Seats swapped successfully! ${bookingA.phone} is now on Seat #${newSeatForA}, and ${bookingB.phone} is now on Seat #${newSeatForB}.`,
+  });
+});
+
 // --- Agent: Delete bus from route ---
 app.delete("/agent/buses/:id", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
   const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
