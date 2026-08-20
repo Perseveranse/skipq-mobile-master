@@ -99,8 +99,7 @@ html {
 
 body {
   font-family: var(--font-body);
-  background: linear-gradient(135deg, #fff5f5 0%, #fee2e2 50%, #fca5a5 100%);
-  background-attachment: fixed;
+  background: #7a1212;
   color: var(--text-primary);
   min-height: 100vh;
   line-height: 1.6;
@@ -299,12 +298,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .page-eyebrow {
   font-size: 11px; font-weight: 700;
   text-transform: uppercase; letter-spacing: 0.12em;
-  color: var(--red-700); margin-bottom: 6px;
+  color: #facc15; margin-bottom: 6px;
   display: flex; align-items: center; gap: 6px;
 }
 
-.page-header h1 { font-size: 28px; font-weight: 800; color: var(--red-900); }
-.page-header p  { color: var(--text-muted); font-size: 14px; margin-top: 4px; line-height: 1.5; }
+.page-header h1 { font-size: 28px; font-weight: 800; color: #ffffff; text-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+.page-header p  { color: rgba(255, 255, 255, 0.85); font-size: 14px; margin-top: 4px; line-height: 1.5; }
 
 /* ===== Buttons ===== */
 
@@ -566,8 +565,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .login-page {
   min-height: 100vh; display: flex; align-items: center;
   justify-content: center; padding: 24px;
-  background: linear-gradient(160deg, #fff1f1 0%, #fde8e8 40%, #f9c5c5 100%);
-  background-attachment: fixed;
+  background: #7a1212;
   position: relative; overflow: hidden;
 }
 
