@@ -532,7 +532,7 @@ app.post("/auth/send-otp", otpSendLimiter, async (req: Request, res: Response) =
   const code = createOtp();
   const hashedCode = hashOtp(phone, code);
 
-  await prisma.otpCode.upsert({
+  await (prisma.otpCode as any).upsert({
     where: { phone },
     update: { code: hashedCode, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
     create: { phone, code: hashedCode, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
@@ -558,7 +558,7 @@ app.post("/auth/verify-otp", authVerifyLimiter, async (req: Request, res: Respon
     return sendError(res, 400, "Phone and OTP code are required.");
   }
 
-  const record = await prisma.otpCode.findUnique({ where: { phone } });
+  const record: any = await prisma.otpCode.findUnique({ where: { phone } });
   if (!record) return sendError(res, 400, "Request a new OTP before verifying.");
   if (record.expiresAt < new Date()) {
     await prisma.otpCode.delete({ where: { phone } }).catch(() => {});
@@ -567,12 +567,12 @@ app.post("/auth/verify-otp", authVerifyLimiter, async (req: Request, res: Respon
 
   const incomingHash = hashOtp(phone, code);
   if (record.code !== incomingHash) {
-    const nextAttempts = (record.attempts ?? 0) + 1;
+    const nextAttempts = Number(record.attempts ?? 0) + 1;
     if (nextAttempts >= 3) {
       await prisma.otpCode.delete({ where: { phone } }).catch(() => {});
       return sendError(res, 429, "Too many incorrect attempts. Code invalidated for your security. Please request a new code.");
     }
-    await prisma.otpCode.update({
+    await (prisma.otpCode as any).update({
       where: { phone },
       data: { attempts: nextAttempts },
     }).catch(() => {});
@@ -1913,7 +1913,7 @@ app.post("/admin/bookings/:id/move", authenticateRequest, authorizeRoles(["super
   });
 
   // SMS passenger regarding the reallocation
-  const passengerPhone = booking.isGuestBooking && booking.guestPhone ? booking.guestPhone : booking.phone;
+  const passengerPhone = ((booking as any).isGuestBooking && (booking as any).guestPhone) ? (booking as any).guestPhone : booking.phone;
   await sendSms(
     passengerPhone,
     `SkipQ Trip Update: Your booking has been reassigned to ${targetBus.name} (Seat #${finalSeatNumber}). Departure route: ${targetBus.journeyId || 'Active route'}. Safe travels!`
@@ -1992,8 +1992,8 @@ app.post("/admin/bookings/swap", authenticateRequest, authorizeRoles(["super_adm
   });
 
   // Notify both passengers via SMS
-  const phoneA = bookingA.isGuestBooking && bookingA.guestPhone ? bookingA.guestPhone : bookingA.phone;
-  const phoneB = bookingB.isGuestBooking && bookingB.guestPhone ? bookingB.guestPhone : bookingB.phone;
+  const phoneA = ((bookingA as any).isGuestBooking && (bookingA as any).guestPhone) ? (bookingA as any).guestPhone : bookingA.phone;
+  const phoneB = ((bookingB as any).isGuestBooking && (bookingB as any).guestPhone) ? (bookingB as any).guestPhone : bookingB.phone;
 
   await Promise.all([
     sendSms(
