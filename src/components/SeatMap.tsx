@@ -16,13 +16,23 @@ export function SeatMap({ totalSeats, bookedCount, selectedSeat, onSelectSeat }:
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 20 }}>🧭</span>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Driver & Cockpit</div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Front Windscreen</div>
+              <div style={{
+                fontSize: 12, fontWeight: 800,
+                textTransform: 'uppercase', letterSpacing: '0.10em',
+                color: '#ffffff',
+              }}>Driver & Cockpit</div>
+              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.50)', marginTop: 2 }}>
+                Front Windscreen
+              </div>
             </div>
           </div>
           <div style={{
-            background: 'var(--bg-tertiary)', border: '1px solid var(--border-glass)',
-            padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700, color: 'var(--accent)'
+            background: 'rgba(250,204,21,0.18)',
+            border: '1px solid rgba(250,204,21,0.40)',
+            padding: '4px 12px', borderRadius: 20,
+            fontSize: 11, fontWeight: 700,
+            color: '#fde68a',
+            letterSpacing: '0.04em',
           }}>
             Door 🚪
           </div>

@@ -109,9 +109,16 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
     setError('');
 
     const cardUpper = ghanaCard.trim().toUpperCase();
-    const ghanaCardPattern = /^GHA-[0-9A-Z]{9}-[0-9]$/i;
+    const ghanaCardPattern = /^GHA-[0-9A-Z]{9}-[0-9]$/;
     if (!ghanaCardPattern.test(cardUpper)) {
-      setError('Invalid Ghana Card format. Expected: GHA-XXXXXXXXX-X  (e.g. GHA-123456789-0)');
+      setError('Invalid Ghana Card format. Expected: GHA-123456789-0');
+      return;
+    }
+
+    // Full name: require at least first + last name
+    const nameParts = name.trim().split(/\s+/).filter(Boolean);
+    if (nameParts.length < 2) {
+      setError('Please enter your full name — both first and last name are required.');
       return;
     }
 
@@ -290,7 +297,7 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
         {step === 'register' && (
           <form onSubmit={handleCompleteRegistration}>
             <div className="form-group mb-16">
-              <label className="form-label">Full Name</label>
+              <label className="form-label">Full Name <span style={{ color: 'var(--red-500)' }}>*</span></label>
               <input
                 type="text"
                 className="form-input w-full"
@@ -300,22 +307,40 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
                 required
                 autoFocus
               />
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
+                ✏️ Enter exactly as it appears on your Ghana Card (First &amp; Last name)
+              </div>
             </div>
 
             <div className="form-group mb-8">
-              <label className="form-label">Ghana Card Number</label>
+              <label className="form-label">Ghana Card Number <span style={{ color: 'var(--red-500)' }}>*</span></label>
               <input
                 type="text"
                 className="form-input w-full"
-                placeholder="GHA-XXXXXXXXX-X"
+                placeholder="GHA-123456789-0"
                 value={ghanaCard}
-                onChange={e => setGhanaCard(e.target.value)}
+                onChange={e => setGhanaCard(e.target.value.toUpperCase())}
                 required
-                style={{ textTransform: 'uppercase', letterSpacing: 1 }}
+                maxLength={17}
+                style={{ letterSpacing: 2, fontFamily: 'monospace', fontSize: 16 }}
               />
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
-                Format: GHA-123456789-0 &nbsp;|&nbsp; For identity verification only
-              </div>
+              {/* Live format feedback */}
+              {ghanaCard.trim().length > 0 && (() => {
+                const ok = /^GHA-[0-9A-Z]{9}-[0-9]$/.test(ghanaCard.trim().toUpperCase());
+                return (
+                  <div style={{
+                    fontSize: 12, marginTop: 6, fontWeight: 600,
+                    color: ok ? 'var(--success)' : 'var(--danger)',
+                  }}>
+                    {ok ? '✓ Valid Ghana Card format' : '✗ Format: GHA-123456789-0'}
+                  </div>
+                );
+              })()}
+              {ghanaCard.trim().length === 0 && (
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
+                  Format: GHA-123456789-0
+                </div>
+              )}
             </div>
 
             <div style={{
@@ -324,11 +349,11 @@ export function LoginPage({ onAuth }: { onAuth: (session: AuthSession) => void }
               color: 'var(--text-muted)', display: 'flex', gap: 10, alignItems: 'flex-start',
             }}>
               <span>🔒</span>
-              <span>Your Ghana Card is encrypted and used only for account verification. It will <strong>never</strong> be shared.</span>
+              <span>Your Ghana Card is used <strong>only</strong> for one-time identity verification. It is securely stored and never shared with third parties.</span>
             </div>
 
             <button type="submit" className="btn btn-primary w-full btn-lg"
-              disabled={loading || !name.trim() || !ghanaCard.trim()}>
+              disabled={loading || name.trim().split(/\s+/).filter(Boolean).length < 2 || !/^GHA-[0-9A-Z]{9}-[0-9]$/.test(ghanaCard.trim().toUpperCase())}>
               {loading ? 'Creating your account...' : '🎉 Complete Registration'}
             </button>
           </form>

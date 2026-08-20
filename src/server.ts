@@ -522,13 +522,33 @@ app.post("/auth/complete-registration", async (req: Request, res: Response) => {
   const ghanaCard = String(req.body.ghanaCard ?? "").trim().toUpperCase();
 
   if (!phone) return sendError(res, 400, "Phone is required.");
-  if (!name)  return sendError(res, 400, "Full name is required.");
+
+  // Name must have at least 2 words (first + last name)
+  const nameParts = name.split(/\s+/).filter(Boolean);
+  if (nameParts.length < 2) {
+    return sendError(res, 400, "Please enter your full name — both first and last name are required.");
+  }
+
   if (!ghanaCard) return sendError(res, 400, "Ghana Card number is required.");
 
-  // Simple Ghana Card format check: GHA-XXXXXXXXX-X
-  const ghanaCardPattern = /^GHA-[0-9A-Z]{9}-[0-9]$/i;
+  // Strict Ghana Card format: GHA-XXXXXXXXX-X (9 alphanumeric chars, 1 digit check)
+  const ghanaCardPattern = /^GHA-[0-9A-Z]{9}-[0-9]$/;
   if (!ghanaCardPattern.test(ghanaCard)) {
-    return sendError(res, 400, "Invalid Ghana Card format. Expected: GHA-XXXXXXXXX-X");
+    return sendError(res, 400, "Invalid Ghana Card format. Expected: GHA-123456789-0");
+  }
+
+  // Check if this Ghana Card is already registered to a DIFFERENT phone number
+  const cardOwnerRows = await prisma.$queryRawUnsafe<any[]>(
+    `SELECT phone, name FROM "User" WHERE "ghanaCard" = ? AND "isRegistered" = 1 AND "phone" != ? LIMIT 1`,
+    ghanaCard, phone
+  ).catch(() => []);
+
+  if (cardOwnerRows.length > 0) {
+    return sendError(
+      res, 409,
+      "This Ghana Card is already linked to another SkipQ account. " +
+      "If this is your card, please contact support at support@skipq.app."
+    );
   }
 
   const user = await prisma.$queryRaw<any[]>`SELECT * FROM "User" WHERE "phone" = ${phone} LIMIT 1`;

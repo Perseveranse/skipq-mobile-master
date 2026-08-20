@@ -652,25 +652,7 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                                 : `💳 Pay GHS ${fare} & Book Seat #${selectedSeat}`}
                       </button>
 
-                      {import.meta.env.DEV && (
-                        <button
-                          className="btn btn-secondary w-full mt-8"
-                          onClick={() => {
-                            if (!selectedSeat) {
-                              setError('Please select a seat on the seat map first.');
-                              return;
-                            }
-                            setPaymentLoading(true);
-                            handleBookWithRef('DEMO_DEV_BYPASS');
-                          }}
-                          disabled={paymentLoading || !selectedSeat || busState.activeBus.seatsLeft === 0}
-                          style={{ fontSize: 13, padding: '10px 0', opacity: 0.7 }}
-                        >
-                          {!selectedSeat
-                            ? 'Select Seat to Fast Book'
-                            : `⚡ Dev: Fast Book Seat #${selectedSeat}`}
-                        </button>
-                      )}
+
                     </>
                   ) : (
                     <div className="empty-state">
