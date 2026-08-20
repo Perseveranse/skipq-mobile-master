@@ -296,24 +296,6 @@ export function AgentDashboard({ session }: { session: AuthSession }) {
     }
   };
 
-  const handleStandbyBoard = async (bookingId: string) => {
-    if (!selectedBus) return;
-    setError('');
-    try {
-      const res = await requestJson<any>(`/agent/buses/${selectedBus.id}/standby-board`, {
-        method: 'POST',
-        body: JSON.stringify({ bookingId }),
-      });
-      setSuccess(res.message || 'Standby passenger moved to current bus and boarded!');
-      fetchBusManifest(selectedBus.id);
-      if (selectedJourney) fetchRouteDetail(selectedJourney.id);
-    } catch (err: any) {
-      setError(err.message || 'Failed to board standby passenger');
-    } finally {
-      setTimeout(() => setSuccess(''), 4000);
-    }
-  };
-
   const fmtTime = (dt: string) => {
     try {
       return new Date(dt).toLocaleTimeString('en-GH', { hour: '2-digit', minute: '2-digit' });
@@ -830,38 +812,7 @@ export function AgentDashboard({ session }: { session: AuthSession }) {
             </div>
           )}
 
-          {/* Standby Passengers section (Passengers from queued buses ready to join current bus) */}
-          {selectedBus.status === 'ACTIVE' && standbyBookings.length > 0 && (
-            <div className="glass-card mt-24" style={{ border: '1px solid var(--accent)' }}>
-              <div className="glass-card-header mb-16">
-                <div>
-                  <h3 style={{ fontSize: 16 }}>👥 Standby Queue ({standbyBookings.length})</h3>
-                  <p className="text-sm text-muted">Passengers booked for upcoming queued buses who are at the station and ready to join this bus.</p>
-                </div>
-                <span className="badge badge-warning">{selectedBus.seatsLeft} seats open</span>
-              </div>
 
-              <div className="flex flex-col gap-12">
-                {standbyBookings.map((sb) => (
-                  <div key={sb.id} className="passenger-row flex justify-between items-center" style={{ padding: '12px 16px', background: 'var(--bg-tertiary)' }}>
-                    <div>
-                      <div style={{ fontWeight: 800, fontSize: 15 }}>{sb.phone}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        Booked at {fmtTime(sb.createdAt)} · Currently queued for Bus #{sb.busId}
-                      </div>
-                    </div>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => handleStandbyBoard(sb.id)}
-                      disabled={selectedBus.seatsLeft <= 0}
-                    >
-                      {selectedBus.seatsLeft <= 0 ? 'Bus Full' : '＋ Board Standby'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Activate Next Bus CTA if active */}
           {selectedBus.status === 'ACTIVE' && (

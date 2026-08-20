@@ -1817,49 +1817,112 @@ app.get("/agent/buses/:id/manifest", authenticateRequest, authorizeRoles(["agent
   });
 });
 
-// --- Agent: Move standby passenger to current bus ---
-app.post("/agent/buses/:id/standby-board", authenticateRequest, authorizeRoles(["agent", "super_admin"]), async (req: AuthenticatedRequest, res: Response) => {
-  const busId = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
-  const bookingId = req.body?.bookingId ? String(req.body.bookingId).trim() : null;
+// --- Super Admin: Move passenger booking to another car / seat ---
+app.post("/admin/bookings/:id/move", authenticateRequest, authorizeRoles(["super_admin", "agent"]), async (req: AuthenticatedRequest, res: Response) => {
+  const bookingId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  const targetBusId = Number(req.body?.targetBusId);
+  const targetSeatNumber = req.body?.targetSeatNumber ? Number(req.body.targetSeatNumber) : null;
+  const reason = req.body?.reason ? String(req.body.reason).trim() : "Transferred by Super Admin";
 
-  if (!bookingId) {
-    return sendError(res, 400, "Booking ID is required.");
-  }
-
-  const busRows = await prisma.$queryRaw<any[]>`SELECT * FROM "Bus" WHERE "id" = ${busId} LIMIT 1`;
-  if (busRows.length === 0) return sendError(res, 404, "Target bus not found.");
-
-  const bus = busRows[0];
-  if (bus.seatsLeft <= 0) {
-    return sendError(res, 400, "This bus has no empty seats available for standby.");
+  if (!targetBusId) {
+    return sendError(res, 400, "Target vehicle / bus is required.");
   }
 
   const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
   if (!booking) return sendError(res, 404, "Booking not found.");
 
-  const newSeatNumber = bus.totalSeats - bus.seatsLeft + 1;
+  const targetBus = await prisma.bus.findUnique({ where: { id: targetBusId } });
+  if (!targetBus) return sendError(res, 404, "Target bus not found.");
 
-  await prisma.$transaction([
-    prisma.booking.update({
+  if (targetBus.seatsLeft <= 0 && booking.busId !== targetBusId) {
+    return sendError(res, 400, `Target bus ${targetBus.name} has no available seats.`);
+  }
+
+  // Determine target seat number
+  let finalSeatNumber = targetSeatNumber;
+  if (finalSeatNumber) {
+    if (finalSeatNumber < 1 || finalSeatNumber > targetBus.totalSeats) {
+      return sendError(res, 400, `Seat #${finalSeatNumber} is out of range for ${targetBus.name} (1 - ${targetBus.totalSeats}).`);
+    }
+
+    // Check if the requested seat is taken on target bus (excluding this booking)
+    const seatOccupied = await prisma.booking.findFirst({
+      where: {
+        busId: targetBusId,
+        seatNumber: finalSeatNumber,
+        id: { not: bookingId },
+        status: { not: "cancelled" },
+      },
+    });
+    if (seatOccupied) {
+      return sendError(res, 409, `Seat #${finalSeatNumber} is already occupied on ${targetBus.name}. Please select an empty seat.`);
+    }
+  } else {
+    // Auto-assign first available seat on target bus
+    const occupiedRows = await prisma.booking.findMany({
+      where: { busId: targetBusId, status: { not: "cancelled" } },
+      select: { seatNumber: true },
+    });
+    const occupiedSeats = new Set(occupiedRows.map(r => r.seatNumber).filter(Boolean));
+    for (let s = 1; s <= targetBus.totalSeats; s++) {
+      if (!occupiedSeats.has(s)) {
+        finalSeatNumber = s;
+        break;
+      }
+    }
+    if (!finalSeatNumber) {
+      return sendError(res, 400, `No vacant seat found on ${targetBus.name}.`);
+    }
+  }
+
+  const isDifferentBus = booking.busId !== targetBusId;
+  const oldBusId = booking.busId;
+
+  // Execute atomic move transaction
+  await prisma.$transaction(async (tx) => {
+    // 1. Update the booking
+    await tx.booking.update({
       where: { id: bookingId },
       data: {
-        busId: bus.id,
-        seatNumber: newSeatNumber,
-        status: "boarded",
-        notes: `Moved from queued bus to active bus as standby passenger`,
+        busId: targetBusId,
+        journeyId: targetBus.journeyId ?? booking.journeyId,
+        seatNumber: finalSeatNumber,
+        notes: `${booking.notes ? booking.notes + ' | ' : ''}Reassigned to ${targetBus.name} Seat #${finalSeatNumber} (${reason})`,
       },
-    }),
-    prisma.bus.update({
-      where: { id: bus.id },
-      data: { seatsLeft: bus.seatsLeft - 1 },
-    }),
-    prisma.$executeRawUnsafe(
-      `UPDATE "Bus" SET "seatsLeft" = "seatsLeft" + 1 WHERE "id" = ?`,
-      booking.busId
-    ),
-  ]);
+    });
 
-  res.json({ ok: true, message: `Passenger ${booking.phone} moved onto ${bus.name} (Seat #${newSeatNumber}) and boarded!` });
+    // 2. Adjust seat counts if moving between different buses
+    if (isDifferentBus) {
+      await tx.bus.update({
+        where: { id: oldBusId },
+        data: { seatsLeft: { increment: 1 } },
+      });
+      await tx.bus.update({
+        where: { id: targetBusId },
+        data: { seatsLeft: { decrement: 1 } },
+      });
+    }
+
+    // 3. Update system announcement
+    await tx.systemState.update({
+      where: { id: 1 },
+      data: {
+        agentMessage: `Admin transferred passenger ${booking.phone} to ${targetBus.name} (Seat #${finalSeatNumber}).`,
+      },
+    });
+  });
+
+  // SMS passenger regarding the reallocation
+  const passengerPhone = booking.isGuestBooking && booking.guestPhone ? booking.guestPhone : booking.phone;
+  await sendSms(
+    passengerPhone,
+    `SkipQ Trip Update: Your booking has been reassigned to ${targetBus.name} (Seat #${finalSeatNumber}). Departure route: ${targetBus.journeyId || 'Active route'}. Safe travels!`
+  );
+
+  res.json({
+    ok: true,
+    message: `Passenger ${booking.phone} successfully moved to ${targetBus.name} (Seat #${finalSeatNumber})!`,
+  });
 });
 
 // --- Agent: Delete bus from route ---
@@ -1880,51 +1943,6 @@ app.delete("/agent/buses/:id", authenticateRequest, authorizeRoles(["agent", "su
   }
 
   res.json({ ok: true, message: "Bus removed successfully." });
-});
-
-// --- Passenger: Join Standby Queue for a trip/bus ---
-app.post("/my/standby", authenticateRequest, async (req: AuthenticatedRequest, res: Response) => {
-  const phone = req.user?.phone;
-  const journeyId = req.body?.journeyId ? String(req.body.journeyId).trim() : null;
-  const busIdInput = req.body?.busId ? Number(req.body.busId) : null;
-
-  if (!phone) return sendError(res, 401, "Authentication required.");
-
-  let bus = busIdInput
-    ? await prisma.bus.findUnique({ where: { id: busIdInput } })
-    : await prisma.bus.findFirst({
-        where: journeyId ? { journeyId } : { status: "ACTIVE" },
-        orderBy: { sortOrder: "asc" },
-      });
-
-  if (!bus) {
-    return sendError(res, 404, "No bus found for standby registration.");
-  }
-
-  const existing = await prisma.booking.findFirst({
-    where: { phone, busId: bus.id, status: "standby" },
-  });
-
-  if (existing) {
-    return res.json({ ok: true, message: "You are already on the standby queue for this bus.", booking: existing });
-  }
-
-  const booking = await prisma.booking.create({
-    data: {
-      phone,
-      busId: bus.id,
-      journeyId: bus.journeyId,
-      status: "standby",
-      paymentStatus: "pending",
-      notes: "Standby passenger queue registration",
-    },
-  });
-
-  res.json({
-    ok: true,
-    message: `You have successfully joined the standby queue for ${bus.name}!`,
-    booking,
-  });
 });
 
 // --- Agent: Reorder bus position in queue ---
