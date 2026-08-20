@@ -413,8 +413,8 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                 {['All', 'Accra', 'Kumasi', 'Koforidua', 'Takoradi', 'Ho', 'Cape Coast'].map(city => (
                   <button
                     key={city}
-                    className={`badge ${activeCityFilter === city ? 'badge-warning' : 'badge-neutral'}`}
-                    style={{ cursor: 'pointer', padding: '6px 14px', fontSize: 13 }}
+                    className={`badge ${activeCityFilter === city ? 'badge-danger' : 'badge-neutral'}`}
+                    style={{ cursor: 'pointer', padding: '6px 14px', fontSize: 13, fontWeight: activeCityFilter === city ? 800 : 500 }}
                     onClick={() => setActiveCityFilter(city)}
                   >
                     {city === 'All' ? '🌐 All Cities' : `📍 ${city}`}
@@ -464,9 +464,9 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                               <span style={{ fontWeight: 800, fontSize: 18, color: 'var(--text-primary)' }}>{j.origin}</span>
                               <span style={{
-                                background: 'rgba(255, 255, 255, 0.12)', border: '1px solid rgba(255, 255, 255, 0.2)',
+                                background: 'var(--red-50)', border: '1px solid var(--red-200)',
                                 borderRadius: 'var(--radius-full)', padding: '2px 10px',
-                                color: '#facc15', fontSize: 13, fontWeight: 900, flexShrink: 0,
+                                color: 'var(--accent)', fontSize: 13, fontWeight: 900, flexShrink: 0,
                               }}>→</span>
                               <span style={{ fontWeight: 800, fontSize: 18, color: 'var(--text-primary)' }}>{j.destination}</span>
                             </div>
@@ -477,7 +477,7 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                             </div>
                           </div>
                           <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 16 }}>
-                            <div style={{ fontWeight: 900, fontSize: 22, color: '#facc15', lineHeight: 1 }}>GHS {journeyFare}</div>
+                            <div style={{ fontWeight: 900, fontSize: 22, color: 'var(--red-700)', lineHeight: 1 }}>GHS {journeyFare}</div>
                             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>per seat</div>
                           </div>
                         </div>
@@ -489,14 +489,14 @@ export function PassengerHome({ session, mode = 'home' }: PassengerHomeProps) {
                             </span>
                             <span style={{
                               fontSize: 12, padding: '4px 10px', borderRadius: 20, fontWeight: 700,
-                              background: j.status === 'active' ? 'rgba(22,163,74,0.25)' : 'rgba(250,204,21,0.18)',
-                              color: j.status === 'active' ? '#4ade80' : '#facc15',
-                              border: `1px solid ${j.status === 'active' ? '#22c55e' : 'rgba(250,204,21,0.4)'}`,
+                              background: j.status === 'active' ? 'rgba(21,128,61,0.10)' : 'var(--accent-soft)',
+                              color: j.status === 'active' ? 'var(--success)' : 'var(--accent)',
+                              border: `1px solid ${j.status === 'active' ? 'rgba(21,128,61,0.2)' : 'var(--red-200)'}`,
                             }}>
                               {j.status === 'active' ? '● Live' : '○ Scheduled'}
                             </span>
                           </div>
-                          <span style={{ color: '#facc15', fontWeight: 700, fontSize: 13 }}>Book now →</span>
+                          <span style={{ color: 'var(--accent)', fontWeight: 700, fontSize: 13 }}>Book now →</span>
                         </div>
 
                         {j.notes && (
