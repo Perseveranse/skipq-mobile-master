@@ -82,7 +82,7 @@ model Booking {
   status         String   @default("confirmed")
   paymentStatus  String   @default("paid")
   paystackRef    String?  @unique
-  seatNumber     Int
+  seatNumber     Int?
   notes          String?
   isGuestBooking Boolean  @default(false)
   guestName      String?
