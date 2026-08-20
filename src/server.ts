@@ -78,11 +78,11 @@ function normalizeRole(role: unknown): UserRole {
 }
 
 function createOtp(): string {
-  if (process.env.NODE_ENV !== "production") {
-    return process.env.DEV_OTP ?? "1234";
+  if (process.env.DEV_OTP) {
+    return process.env.DEV_OTP;
   }
 
-  return String(Math.floor(1000 + Math.random() * 9000));
+  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
 function sendError(res: Response, status: number, message: string) {
@@ -460,7 +460,7 @@ app.post("/auth/send-otp", async (req: Request, res: Response) => {
   res.json({
     message: "OTP sent successfully.",
     phone,
-    ...(process.env.NODE_ENV !== "production" ? { code } : {}),
+    ...(process.env.DEV_OTP ? { code } : {}),
   });
 });
 

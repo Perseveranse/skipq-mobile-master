@@ -8,13 +8,6 @@ type SidebarProps = {
   onLogout: () => void;
 };
 
-function getGreeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
-}
-
 export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
   const location = useLocation();
 
@@ -57,8 +50,6 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
     ? session.name.trim().split(' ').map(w => w[0]).join('').slice(0, 2)
     : session.phone.slice(-2)
   ).toUpperCase();
-
-  const firstName = session.name?.split(' ')[0] || null;
 
   return (
     <>
@@ -109,11 +100,11 @@ export function Sidebar({ session, isOpen, onClose, onLogout }: SidebarProps) {
           <div className="sidebar-user-card">
             <div className="sidebar-avatar">{initials}</div>
             <div className="sidebar-user-info">
-              <div className="sidebar-user-name">
-                {firstName ? `${getGreeting()}, ${firstName}!` : session.phone}
+              <div className="sidebar-user-name" title={session.name || session.phone}>
+                {session.name || session.phone}
               </div>
               <div className="sidebar-user-role">
-                {session.name ? `${session.phone} · ${roleLabel}` : roleLabel}
+                {roleLabel}
               </div>
             </div>
           </div>
