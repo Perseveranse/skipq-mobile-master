@@ -15,35 +15,39 @@ enum UserRole {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  phone     String   @unique
-  name      String?
-  role      UserRole @default(passenger)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @default(cuid())
+  phone        String   @unique
+  name         String?
+  ghanaCard    String?  @unique
+  isRegistered Boolean  @default(false)
+  role         UserRole @default(passenger)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 model OtpCode {
   id        String   @id @default(cuid())
   phone     String   @unique
   code      String
+  attempts  Int      @default(0)
   expiresAt DateTime
   createdAt DateTime @default(now())
 }
 
 model Bus {
-  id         Int      @id @default(autoincrement())
+  id         Int       @id @default(autoincrement())
   name       String
   driver     String?
   journeyId  String?
   carNumber  String?
   carType    String?
-  seatsLeft  Int      @default(18)
-  totalSeats Int      @default(18)
+  seatsLeft  Int       @default(18)
+  totalSeats Int       @default(18)
   status     String
-  sortOrder  Int      @default(0)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  sortOrder  Int       @default(0)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  bookings   Booking[]
 }
 
 model Journey {
@@ -71,16 +75,25 @@ model Registration {
 }
 
 model Booking {
-  id            String   @id @default(cuid())
-  phone         String
-  busId         Int
-  journeyId     String?
-  status        String   @default("confirmed")
-  paymentStatus String   @default("paid")
-  seatNumber    Int?
-  notes         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id             String   @id @default(cuid())
+  phone          String
+  busId          Int
+  journeyId      String?
+  status         String   @default("confirmed")
+  paymentStatus  String   @default("paid")
+  paystackRef    String?  @unique
+  seatNumber     Int
+  notes          String?
+  isGuestBooking Boolean  @default(false)
+  guestName      String?
+  guestPhone     String?
+  reminderSent   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  bus Bus @relation(fields: [busId], references: [id])
+
+  @@unique([busId, seatNumber])
 }
 
 model SystemState {

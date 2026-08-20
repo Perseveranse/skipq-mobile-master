@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { PrismaClient } from "@prisma/client";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -438,6 +439,43 @@ app.get("/health", async (_req: Request, res: Response) => {
   });
 });
 
+// ── Paystack Webhook for Real-time Payment Reconciliation ───────────
+app.post("/api/webhooks/paystack", async (req: Request, res: Response) => {
+  const secretKey = process.env.PAYSTACK_SECRET_KEY;
+  if (!secretKey) return res.status(200).send("Webhook received (secret key not set).");
+
+  const signature = req.headers["x-paystack-signature"];
+  if (!signature || typeof signature !== "string") {
+    return res.status(400).send("Missing signature.");
+  }
+
+  // Validate HMAC-SHA512 signature
+  const rawPayload = JSON.stringify(req.body);
+  const expectedHash = crypto.createHmac("sha512", secretKey).update(rawPayload).digest("hex");
+
+  if (expectedHash !== signature) {
+    console.warn("[Paystack Webhook ⚠] Invalid signature attempt.");
+    return res.status(400).send("Invalid signature.");
+  }
+
+  const event = req.body;
+  if (event?.event === "charge.success") {
+    const reference = event.data?.reference;
+    const amountGhs = (event.data?.amount ?? 0) / 100;
+    console.log(`[Paystack Webhook ✓] charge.success verified for ref: ${reference} (GHS ${amountGhs})`);
+
+    // Ensure booking is marked paid/confirmed in database
+    if (reference) {
+      await prisma.$executeRawUnsafe(
+        `UPDATE "Booking" SET "paymentStatus" = 'paid', "status" = 'confirmed', "updatedAt" = CURRENT_TIMESTAMP WHERE "paystackRef" = ?`,
+        reference
+      ).catch((e) => console.error("[Paystack Webhook DB Error]:", e));
+    }
+  }
+
+  res.status(200).json({ status: "success" });
+});
+
 // ── Send OTP (phone-only; name collected separately for new users) ──
 app.post("/auth/send-otp", async (req: Request, res: Response) => {
   const phone = normalizePhone(req.body.phone);
@@ -450,8 +488,8 @@ app.post("/auth/send-otp", async (req: Request, res: Response) => {
 
   await prisma.otpCode.upsert({
     where: { phone },
-    update: { code, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
-    create: { phone, code, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
+    update: { code, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
+    create: { phone, code, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
   });
 
   console.log(`OTP for ${phone}: ${code}`);
@@ -477,12 +515,24 @@ app.post("/auth/verify-otp", async (req: Request, res: Response) => {
   const record = await prisma.otpCode.findUnique({ where: { phone } });
   if (!record) return sendError(res, 400, "Request a new OTP before verifying.");
   if (record.expiresAt < new Date()) {
-    await prisma.otpCode.delete({ where: { phone } });
+    await prisma.otpCode.delete({ where: { phone } }).catch(() => {});
     return sendError(res, 400, "OTP has expired. Request a new one.");
   }
-  if (record.code !== code) return sendError(res, 401, "Invalid OTP code.");
 
-  await prisma.otpCode.delete({ where: { phone } });
+  if (record.code !== code) {
+    const nextAttempts = (record.attempts ?? 0) + 1;
+    if (nextAttempts >= 3) {
+      await prisma.otpCode.delete({ where: { phone } }).catch(() => {});
+      return sendError(res, 429, "Too many incorrect attempts. Code invalidated for your security. Please request a new code.");
+    }
+    await prisma.otpCode.update({
+      where: { phone },
+      data: { attempts: nextAttempts },
+    }).catch(() => {});
+    return sendError(res, 401, `Invalid verification code. ${3 - nextAttempts} attempt(s) remaining.`);
+  }
+
+  await prisma.otpCode.delete({ where: { phone } }).catch(() => {});
 
   // Check if user already exists with a completed registration
   const existingUser = await prisma.$queryRaw<any[]>`SELECT * FROM "User" WHERE "phone" = ${phone} LIMIT 1`;
