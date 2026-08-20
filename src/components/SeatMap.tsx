@@ -38,26 +38,28 @@ export function SeatMap({ totalSeats, bookedCount, selectedSeat, onSelectSeat }:
           </div>
         </div>
 
-        {/* Seat Grid */}
-        <div className="seat-grid">
-          {seats.map((seatNum) => {
-            const isBooked = seatNum <= bookedCount;
-            const isSelected = seatNum === selectedSeat;
+        {/* Scrollable Seat Grid */}
+        <div className="seat-grid-scroll">
+          <div className="seat-grid">
+            {seats.map((seatNum) => {
+              const isBooked = seatNum <= bookedCount;
+              const isSelected = seatNum === selectedSeat;
 
-            return (
-              <button
-                key={seatNum}
-                type="button"
-                className={`seat ${isSelected ? 'selected' : isBooked ? 'taken' : 'available'}`}
-                onClick={() => !isBooked && onSelectSeat(seatNum)}
-                disabled={isBooked}
-                title={isBooked ? `Seat #${seatNum} (Already Booked)` : isSelected ? `Seat #${seatNum} (Selected)` : `Click to Select Seat #${seatNum}`}
-              >
-                <span className="seat-num">{seatNum}</span>
-                <span className="seat-status-label">{isBooked ? 'Occupied' : isSelected ? 'Selected' : 'Available'}</span>
-              </button>
-            );
-          })}
+              return (
+                <button
+                  key={seatNum}
+                  type="button"
+                  className={`seat ${isSelected ? 'selected' : isBooked ? 'taken' : 'available'}`}
+                  onClick={() => !isBooked && onSelectSeat(seatNum)}
+                  disabled={isBooked}
+                  title={isBooked ? `Seat #${seatNum} (Already Booked)` : isSelected ? `Seat #${seatNum} (Selected)` : `Click to Select Seat #${seatNum}`}
+                >
+                  <span className="seat-num">{seatNum}</span>
+                  <span className="seat-status-label">{isBooked ? 'Occupied' : isSelected ? 'Selected' : 'Available'}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Seat Legend */}

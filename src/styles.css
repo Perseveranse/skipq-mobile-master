@@ -410,6 +410,28 @@ button, input, select, textarea { font: inherit; color: inherit; }
   padding-bottom: 14px; margin-bottom: 18px;
   border-bottom: 1px dashed rgba(255,255,255,0.12);
 }
+.seat-grid-scroll {
+  max-height: 330px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 4px 4px 0;
+  margin-right: -4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+.seat-grid-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.seat-grid-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.seat-grid-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+}
+.seat-grid-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.4);
+}
 .seat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .seat {
   aspect-ratio: 1; border-radius: 10px;
