@@ -41,6 +41,7 @@
     "expo-system-ui": "^57.0.1",
     "expo-web-browser": "^57.0.1",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.6.2",
     "jsonwebtoken": "^9.0.3",
     "prisma": "^6.19.3",
     "react": "19.2.8",

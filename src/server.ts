@@ -4,6 +4,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import express, { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
+import rateLimit from "express-rate-limit";
 import { sendSms, bookingConfirmationSms, departureReminderSms } from "./lib/sms.js";
 import { verifyGhanaCardWithSmileID } from "./lib/smileIdentity.js";
 
@@ -23,6 +24,7 @@ type AuthUser = {
 
 type AuthenticatedRequest = Request & {
   user?: AuthUser;
+  rawBody?: Buffer;
 };
 
 type BusState = {
@@ -56,7 +58,31 @@ type BusState = {
 };
 
 app.use(cors());
-app.use(express.json());
+
+// Capture raw body for cryptographic HMAC verification (Paystack Webhooks)
+app.use(express.json({
+  verify: (req: any, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
+
+// Rate limiting for public and sensitive endpoints
+const otpSendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 6, // max 6 OTP requests per 15 min per IP
+  message: { message: "Too many OTP requests. Please wait a few minutes before trying again." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const authVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15, // max 15 verification attempts per 15 min per IP
+  message: { message: "Too many authentication attempts. Please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 app.use((req: Request, _res: Response, next: NextFunction) => {
   if (req.url.startsWith('/api/')) {
     req.url = req.url.slice(4);
@@ -85,6 +111,10 @@ function createOtp(): string {
   }
 
   return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function hashOtp(phone: string, code: string): string {
+  return crypto.createHmac("sha256", jwtSecret).update(`${phone}:${code.trim()}`).digest("hex");
 }
 
 function sendError(res: Response, status: number, message: string) {
@@ -429,12 +459,27 @@ async function verifyPaystackPayment(reference: string, expectedAmountKobo: numb
 }
 
 app.get("/health", async (_req: Request, res: Response) => {
-  await prisma.$queryRaw`SELECT 1`;
+  const start = Date.now();
+  let dbStatus = "connected";
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+  } catch (err: any) {
+    dbStatus = `error: ${err.message}`;
+  }
 
-  res.json({
-    ok: true,
+  const memory = process.memoryUsage();
+  const isHealthy = dbStatus === "connected";
+
+  res.status(isHealthy ? 200 : 503).json({
+    ok: isHealthy,
     service: "skipq-backend",
-    database: "connected",
+    uptimeSeconds: Math.floor(process.uptime()),
+    database: dbStatus,
+    dbLatencyMs: Date.now() - start,
+    memoryMb: {
+      rss: Math.round(memory.rss / (1024 * 1024)),
+      heapUsed: Math.round(memory.heapUsed / (1024 * 1024)),
+    },
     timestamp: new Date().toISOString(),
   });
 });
@@ -449,8 +494,8 @@ app.post("/api/webhooks/paystack", async (req: Request, res: Response) => {
     return res.status(400).send("Missing signature.");
   }
 
-  // Validate HMAC-SHA512 signature
-  const rawPayload = JSON.stringify(req.body);
+  // Use cryptographic raw payload buffer for exact HMAC-SHA512 verification
+  const rawPayload = (req as any).rawBody || JSON.stringify(req.body);
   const expectedHash = crypto.createHmac("sha512", secretKey).update(rawPayload).digest("hex");
 
   if (expectedHash !== signature) {
@@ -464,7 +509,7 @@ app.post("/api/webhooks/paystack", async (req: Request, res: Response) => {
     const amountGhs = (event.data?.amount ?? 0) / 100;
     console.log(`[Paystack Webhook ✓] charge.success verified for ref: ${reference} (GHS ${amountGhs})`);
 
-    // Ensure booking is marked paid/confirmed in database
+    // Idempotent reconciliation: mark booking paid/confirmed if matching reference
     if (reference) {
       await prisma.$executeRawUnsafe(
         `UPDATE "Booking" SET "paymentStatus" = 'paid', "status" = 'confirmed', "updatedAt" = CURRENT_TIMESTAMP WHERE "paystackRef" = ?`,
@@ -473,11 +518,11 @@ app.post("/api/webhooks/paystack", async (req: Request, res: Response) => {
     }
   }
 
-  res.status(200).json({ status: "success" });
+  res.status(200).json({ status: "success", received: true });
 });
 
 // ── Send OTP (phone-only; name collected separately for new users) ──
-app.post("/auth/send-otp", async (req: Request, res: Response) => {
+app.post("/auth/send-otp", otpSendLimiter, async (req: Request, res: Response) => {
   const phone = normalizePhone(req.body.phone);
 
   if (phone.length < 9) {
@@ -485,11 +530,12 @@ app.post("/auth/send-otp", async (req: Request, res: Response) => {
   }
 
   const code = createOtp();
+  const hashedCode = hashOtp(phone, code);
 
   await prisma.otpCode.upsert({
     where: { phone },
-    update: { code, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
-    create: { phone, code, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
+    update: { code: hashedCode, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
+    create: { phone, code: hashedCode, attempts: 0, expiresAt: new Date(Date.now() + 5 * 60 * 1000) },
   });
 
   console.log(`OTP for ${phone}: ${code}`);
@@ -504,7 +550,7 @@ app.post("/auth/send-otp", async (req: Request, res: Response) => {
 });
 
 // ── Verify OTP — returns needsRegistration for brand-new users ──
-app.post("/auth/verify-otp", async (req: Request, res: Response) => {
+app.post("/auth/verify-otp", authVerifyLimiter, async (req: Request, res: Response) => {
   const phone = normalizePhone(req.body.phone);
   const code = String(req.body.code ?? "").trim();
 
@@ -519,7 +565,8 @@ app.post("/auth/verify-otp", async (req: Request, res: Response) => {
     return sendError(res, 400, "OTP has expired. Request a new one.");
   }
 
-  if (record.code !== code) {
+  const incomingHash = hashOtp(phone, code);
+  if (record.code !== incomingHash) {
     const nextAttempts = (record.attempts ?? 0) + 1;
     if (nextAttempts >= 3) {
       await prisma.otpCode.delete({ where: { phone } }).catch(() => {});
@@ -742,32 +789,61 @@ app.post("/bookings", authenticateRequest, async (req: AuthenticatedRequest, res
     ? `Guest booking for ${guestName} (${guestPhone}) by ${phone}`
     : "Booked via SkipQ app";
 
-  // Create booking
-  const newBooking = await prisma.$transaction(async (tx) => {
-    const booking = await tx.$executeRawUnsafe(
-      `INSERT INTO "Booking" ("id", "phone", "busId", "journeyId", "status", "paymentStatus", "seatNumber", "notes", "isGuestBooking", "guestName", "guestPhone", "reminderSent", "createdAt", "updatedAt")
-       VALUES (?, ?, ?, ?, 'confirmed', 'paid', ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-      `bk_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,
-      phone, activeBus.id, reqJourneyId, seatNumber, bookingNote,
-      isGuestBooking ? 1 : 0, guestName ?? null, guestPhone ?? null
-    );
-    await tx.bus.update({ where: { id: activeBus.id }, data: { seatsLeft: activeBus.seatsLeft - 1 } });
-    await tx.systemState.update({
-      where: { id: 1 },
-      data: { agentMessage: isGuestBooking
-        ? `Guest booking: ${guestName} (seat #${seatNumber}) on ${activeBus.name} — booked by ${phone}.`
-        : `Passenger ${phone} booked seat #${seatNumber} on ${activeBus.name}.`
-      },
-    });
-    return booking;
-  });
+  const bookingId = `bk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  // Fetch the created booking to get its ID for SMS
-  const createdBookingRows = await prisma.$queryRawUnsafe<any[]>(
-    `SELECT * FROM "Booking" WHERE "phone" = ? AND "busId" = ? ORDER BY "createdAt" DESC LIMIT 1`,
-    phone, activeBus.id
-  ).catch(() => []);
-  const createdBooking = createdBookingRows[0];
+  // Create booking with ACID transaction and seat conflict handling
+  try {
+    await prisma.$transaction(async (tx) => {
+      // 1. Check if seat is already occupied
+      const existingSeat = await tx.booking.findFirst({
+        where: { busId: activeBus.id, seatNumber },
+      });
+
+      if (existingSeat) {
+        throw new Error("SEAT_ALREADY_TAKEN");
+      }
+
+      // 2. Insert booking record
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "Booking" ("id", "phone", "busId", "journeyId", "status", "paymentStatus", "paystackRef", "seatNumber", "notes", "isGuestBooking", "guestName", "guestPhone", "reminderSent", "createdAt", "updatedAt")
+         VALUES (?, ?, ?, ?, 'confirmed', 'paid', ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        bookingId, phone, activeBus.id, reqJourneyId, paystackRef ?? null, seatNumber, bookingNote,
+        isGuestBooking ? 1 : 0, guestName ?? null, guestPhone ?? null
+      );
+
+      // 3. Decrement seatsLeft safely
+      await tx.bus.update({
+        where: { id: activeBus.id },
+        data: { seatsLeft: Math.max(0, activeBus.seatsLeft - 1) },
+      });
+
+      // 4. Update system state
+      await tx.systemState.update({
+        where: { id: 1 },
+        data: {
+          agentMessage: isGuestBooking
+            ? `Guest booking: ${guestName} (seat #${seatNumber}) on ${activeBus.name} — booked by ${phone}.`
+            : `Passenger ${phone} booked seat #${seatNumber} on ${activeBus.name}.`,
+        },
+      });
+    });
+  } catch (err: any) {
+    if (
+      err.message === "SEAT_ALREADY_TAKEN" ||
+      err.code === "P2002" ||
+      err.message?.includes("UNIQUE constraint failed") ||
+      err.message?.includes("duplicate key value")
+    ) {
+      return sendError(
+        res, 409,
+        `Seat #${seatNumber} was just reserved by another passenger. Please select a different seat.`
+      );
+    }
+    console.error("[Booking Transaction Failure]:", err);
+    return sendError(res, 500, "Could not complete seat reservation. Please try again.");
+  }
+
+  const createdBooking = { id: bookingId };
 
   // Fetch journey details for SMS
   const journey = reqJourneyId
